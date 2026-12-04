@@ -1,0 +1,63 @@
+# MULTI-RAW ESP
+
+RetroAchievements on real consoles, wireless and without a PC.
+
+[Deutsche Fassung](README.de.md) · [Project page](https://liquid-wq.github.io/multi-raw/) · [Setup guide](https://liquid-wq.github.io/multi-raw-popup/setup.html)
+
+MULTI-RAW ESP moves the RAW tools into a small ESP32 board. The board talks to
+your console's cartridge or adapter over USB, to RetroAchievements over your
+WiFi and, if you have one, to an OSSC with
+[MULTI-RAW Popup](https://liquid-wq.github.io/multi-raw-popup/). Your PC can
+stay off. With the OSSC, popups and your achievement list appear right in your
+TV picture.
+
+It starts with:
+
+- MEGA-RAW – Mega Drive with a Mega EverDrive PRO
+- DREAM-RAW – Dreamcast with a GDEMU and a Coder's Cable
+- RAW-SNES – Super Nintendo with an FXPak Pro
+
+More tools follow as updates through the setup program.
+
+## What you need
+
+- An ESP32-S3-DevKitC-1 N16R8 board (16 MB flash, 8 MB PSRAM)
+- Windows for the setup, a WiFi network and a free RetroAchievements account
+- For popups and the achievement list: an OSSC with MULTI-RAW Popup
+
+## Getting started
+
+The [setup guide](https://liquid-wq.github.io/multi-raw-popup/setup.html)
+shows every step with pictures, including the drop of solder on the back of
+the board.
+
+1. Download the latest release and unpack it.
+2. Connect the board's **COM** port to your PC and start
+   `MULTI-RAW-ESP-Setup.exe`.
+3. Follow the steps: the program prepares the board, you tick your consoles
+   and enter your WiFi and RetroAchievements login.
+4. Unplug the board from the PC and connect a power supply to **COM**.
+5. Connect your console's cable to **USB** and switch the console on.
+
+The same program keeps the board up to date. When a new version or a new tool
+is released, it shows up there and installs with one click.
+
+## Bugs and feedback
+
+Please report bugs through [GitHub Issues](https://github.com/liquid-wq/multi-raw-esp/issues),
+with your console, your hardware and what the setup program or the TV showed.
+That is the only place I track them.
+
+## License
+
+MULTI-RAW ESP is free to use. The source of the firmware is public to read and
+audit, but it is not open source — see [LICENSE](LICENSE). Third-party
+components are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
+The tools also exist for the PC: [MEGA-RAW](https://github.com/liquid-wq/mega-raw),
+[DREAM-RAW](https://github.com/liquid-wq/dream-raw),
+[RAW-SNES](https://github.com/liquid-wq/raw-snes),
+[RAW-NES](https://github.com/liquid-wq/raw-nes) and
+[RAW-TURN](https://github.com/liquid-wq/raw-turn).
+
+Built by Liqui.

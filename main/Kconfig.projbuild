@@ -1,0 +1,51 @@
+menu "MULTI-RAW"
+
+    # Die vier Zugangsfelder sind nur fuer die Entwicklung. Normal richtet
+    # man das Geraet ueber den Hotspot MULTI-RAW ein; stehen hier noch die
+    # Platzhalter, wird nichts davon benutzt.
+    config RA_WIFI_SSID
+        string "WLAN SSID (nur Entwicklung)"
+        default "myssid"
+
+    config RA_WIFI_PASSWORD
+        string "WLAN Passwort"
+        default "mypassword"
+        help
+            Bleibt in der sdkconfig, wird nicht in den Quelltext geschrieben.
+
+    config RA_USERNAME
+        string "RetroAchievements Benutzername"
+        default "myusername"
+
+    config RA_PASSWORD
+        string "RetroAchievements Passwort"
+        default "mypassword"
+        help
+            Wird nur beim Start fuer die Anmeldung gebraucht. Danach gilt
+            das Token fuer alle Module.
+
+    config RA_HARDCORE
+        bool "Hardcore (RAW-TURN)"
+        default n
+        help
+            Sperrt Speicherstaende auf der SAROO. Hardcore zaehlt erst,
+            wenn die Saturn-Firmware die Sperre bestaetigt.
+
+    config RA_LED_GPIO
+        int "GPIO der eingebauten RGB-LED (WS2812)"
+        default 48
+        help
+            ESP32-S3-DevKitC-1 und die ueblichen Nachbauten: GPIO 48.
+            Einzelne Boards benutzen GPIO 38.
+
+    config RA_LED_FEIER_MS
+        int "Dauer des Regenbogens bei einer Freischaltung (ms)"
+        default 10000
+        range 200 60000
+
+    config RA_LED_HELLIGKEIT
+        int "Helligkeit der Status-LED (1-255)"
+        default 6
+        range 1 255
+
+endmenu
