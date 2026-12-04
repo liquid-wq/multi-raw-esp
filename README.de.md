@@ -2,7 +2,7 @@
 
 RetroAchievements auf echten Konsolen, kabellos und ohne PC.
 
-[English version](README.md) · [Projektseite](https://liquid-wq.github.io/multi-raw/) · [Anleitung](https://liquid-wq.github.io/multi-raw-popup/setup.html)
+[English version](README.md) · [Anleitung](https://liquid-wq.github.io/multi-raw-popup/setup.html)
 
 MULTI-RAW ESP bringt die RAW-Tools auf ein kleines ESP32-Board. Das Board
 spricht über USB mit dem Modul oder Adapter deiner Konsole, über dein WLAN mit
@@ -60,4 +60,4 @@ Die Tools gibt es auch für den PC: [MEGA-RAW](https://github.com/liquid-wq/mega
 [RAW-NES](https://github.com/liquid-wq/raw-nes) und
 [RAW-TURN](https://github.com/liquid-wq/raw-turn).
 
-Gebaut von Liqui.
+Liqui
