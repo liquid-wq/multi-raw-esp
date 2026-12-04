@@ -2,12 +2,14 @@
 
 RetroAchievements on real consoles, wireless and without a PC.
 
-[Deutsche Fassung](README.de.md) · [Setup guide](https://liquid-wq.github.io/multi-raw-popup/setup.html)
+[Deutsche Fassung](README.de.md) · [Project page](https://liquid-wq.github.io/multi-raw-esp/) · [Setup guide](https://liquid-wq.github.io/raw-beam/setup.html)
+
+![An achievement popup in the TV picture, sent by the ESP32 board](https://liquid-wq.github.io/raw-beam/img/popup-achievement.png)
 
 MULTI-RAW ESP moves the RAW tools into a small ESP32 board. The board talks to
 your console's cartridge or adapter over USB, to RetroAchievements over your
 WiFi and, if you have one, to an OSSC with
-[MULTI-RAW Popup](https://liquid-wq.github.io/multi-raw-popup/). Your PC can
+[RAW-BEAM](https://liquid-wq.github.io/raw-beam/). Your PC can
 stay off. With the OSSC, popups and your achievement list appear right in your
 TV picture.
 
@@ -23,11 +25,11 @@ More tools follow as updates through the setup program.
 
 - An ESP32-S3-DevKitC-1 N16R8 board (16 MB flash, 8 MB PSRAM)
 - Windows for the setup, a WiFi network and a free RetroAchievements account
-- For popups and the achievement list: an OSSC with MULTI-RAW Popup
+- For popups and the achievement list: an OSSC with RAW-BEAM
 
 ## Getting started
 
-The [setup guide](https://liquid-wq.github.io/multi-raw-popup/setup.html)
+The [setup guide](https://liquid-wq.github.io/raw-beam/setup.html)
 shows every step with pictures, including the drop of solder on the back of
 the board.
 
@@ -40,7 +42,9 @@ the board.
 5. Connect your console's cable to **USB** and switch the console on.
 
 The same program keeps the board up to date. When a new version or a new tool
-is released, it shows up there and installs with one click.
+is released, it shows up there and installs with one click. The board tells you
+itself: shortly after you start a game, a popup on your TV says that an update
+is available.
 
 ## Bugs and feedback
 

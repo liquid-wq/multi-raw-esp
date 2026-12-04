@@ -14,6 +14,7 @@ idf_component_register(
         "basis/krypto.cpp"
         "basis/led_rgb.cpp"
         "basis/leitung.cpp"
+        "basis/nachricht.cpp"
         "basis/neustart.cpp"
         "${MR_OSSC}"
         "basis/portal.cpp"
@@ -51,7 +52,7 @@ idf_component_register(
 # Build-Kennung: hochgezaehlte Nummer (bei jeder Aenderung erhoehen) und ein
 # Fingerabdruck ueber alle Quelldateien. Im Zweifel gilt der Fingerabdruck.
 # Erscheint als erste Zeile beim Start und im Einrichtungswerkzeug.
-set(MR_BUILD 46)
+set(MR_BUILD 48)
 # Enthaltene Werkzeuge (Bits wie basis/zugang.h: MEGA 1, DREAM 2, TURN 4, SNES 8,
 # NES 16). Entwicklung: alle (0x1F). Veroeffentlichung: nur freigegebene, bei
 # 1.0 also 0x0B (Mega Drive, Dreamcast, SNES).

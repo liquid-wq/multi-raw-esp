@@ -2,12 +2,14 @@
 
 RetroAchievements auf echten Konsolen, kabellos und ohne PC.
 
-[English version](README.md) · [Anleitung](https://liquid-wq.github.io/multi-raw-popup/setup.html)
+[English version](README.md) · [Projektseite](https://liquid-wq.github.io/multi-raw-esp/) · [Anleitung](https://liquid-wq.github.io/raw-beam/setup.html)
+
+![Ein Achievement-Popup im Fernsehbild, geschickt vom ESP32-Board](https://liquid-wq.github.io/raw-beam/img/popup-achievement.png)
 
 MULTI-RAW ESP bringt die RAW-Tools auf ein kleines ESP32-Board. Das Board
 spricht über USB mit dem Modul oder Adapter deiner Konsole, über dein WLAN mit
 RetroAchievements und, falls vorhanden, mit einem OSSC mit
-[MULTI-RAW Popup](https://liquid-wq.github.io/multi-raw-popup/). Dein PC kann
+[RAW-BEAM](https://liquid-wq.github.io/raw-beam/). Dein PC kann
 aus bleiben. Mit dem OSSC erscheinen Popups und deine Achievement-Liste direkt
 im Fernsehbild.
 
@@ -24,11 +26,11 @@ Weitere Tools folgen als Updates über das Einrichtungsprogramm.
 - Ein Board ESP32-S3-DevKitC-1 N16R8 (16 MB Flash, 8 MB PSRAM)
 - Windows für die Einrichtung, ein WLAN und ein kostenloses
   RetroAchievements-Konto
-- Für Popups und die Achievement-Liste: ein OSSC mit MULTI-RAW Popup
+- Für Popups und die Achievement-Liste: ein OSSC mit RAW-BEAM
 
 ## Los geht's
 
-Die [Anleitung](https://liquid-wq.github.io/multi-raw-popup/setup.html) zeigt
+Die [Anleitung](https://liquid-wq.github.io/raw-beam/setup.html) zeigt
 jeden Schritt mit Bildern, auch den Lötpunkt auf der Rückseite des Boards.
 
 1. Das neueste Release herunterladen und entpacken.
@@ -40,7 +42,9 @@ jeden Schritt mit Bildern, auch den Lötpunkt auf der Rückseite des Boards.
 5. Das Kabel deiner Konsole an **USB** stecken und die Konsole einschalten.
 
 Dasselbe Programm hält das Board aktuell. Erscheint eine neue Version oder ein
-neues Tool, taucht es dort auf und lässt sich mit einem Klick installieren.
+neues Tool, taucht es dort auf und lässt sich mit einem Klick installieren. Das
+Board sagt es dir auch selbst: Kurz nach dem Start eines Spiels meldet ein Popup
+auf dem Fernseher, dass ein Update bereitsteht.
 
 ## Fehler und Rückmeldungen
 

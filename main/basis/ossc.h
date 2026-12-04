@@ -29,7 +29,8 @@ void OsscListe(const std::string& spiel, const std::vector<OsscEintrag>& eintrae
 // Startet die Sendeaufgabe und prueft einmal, ob ein OSSC erreichbar ist.
 void OsscStarten();
 
-// Reiht eine Einblendung ein (kehrt sofort zurueck).
+// Reiht eine Einblendung ein (kehrt sofort zurueck). punkte < 0: Hinweis ohne
+// Punkteangabe (Nachrichten, Update).
 void OsscZeigen(const std::string& titel, const std::string& beschreibung, int punkte);
 
 // Statusfenster (3 Zeilen: MULTI-RAW / Zustand / Balken oder Detail).

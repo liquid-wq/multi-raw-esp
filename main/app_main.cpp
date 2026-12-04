@@ -36,6 +36,7 @@
 #include "basis/geraete.h"
 #include "basis/konsole.h"
 #include "basis/led_rgb.h"
+#include "basis/nachricht.h"
 #include "basis/neustart.h"
 #include "basis/ossc.h"
 #include "basis/portal.h"
@@ -206,6 +207,7 @@ extern "C" void app_main(void) {
     basis::KonsoleMelden("ANMELDUNG");
     basis::OsscFortschritt(70, "Logging in");
     const Anmeldung anmeldung = Anmelden(zugang);
+    basis::NachrichtStarten();   // Update-Hinweis und Nachrichten nach dem Spielstart
     led::zeige(led::Zustand::WartetAufSpiel);
     ESP_LOGI(TAG, "Bereit. Warte auf ein Geraet am USB-Anschluss.");
     basis::KonsoleMelden("BEREIT");
