@@ -32,3 +32,5 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC RC_DISABLE_LUA)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error -Wno-format -Wno-unused-variable
                        -Wno-unused-function -Wno-sign-compare
                        -Wno-error=incompatible-pointer-types)
+# Source paths in messages (assert) without the folder on the build machine.
+target_compile_options(${COMPONENT_LIB} PRIVATE "-fmacro-prefix-map=${RCHEEVOS_DIR}=rcheevos")

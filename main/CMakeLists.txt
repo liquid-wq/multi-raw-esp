@@ -35,6 +35,7 @@ idf_component_register(
         "megaraw/ra_engine.cpp"
         "megaraw/ra_network_esp.cpp"
         "rawnes/modul_rawnes.cpp"
+        "rawnes/n8_esp.cpp"
         "rawsnes/modul_rawsnes.cpp"
         "rawsnes/fxpak_esp.cpp"
         "rawsnes/fxpak_protokoll.cpp"
@@ -52,12 +53,12 @@ idf_component_register(
 # Build-Kennung: hochgezaehlte Nummer (bei jeder Aenderung erhoehen) und ein
 # Fingerabdruck ueber alle Quelldateien. Im Zweifel gilt der Fingerabdruck.
 # Erscheint als erste Zeile beim Start und im Einrichtungswerkzeug.
-set(MR_BUILD 48)
+set(MR_BUILD 58)
 # Enthaltene Werkzeuge (Bits wie basis/zugang.h: MEGA 1, DREAM 2, TURN 4, SNES 8,
 # NES 16). Entwicklung: alle (0x1F). Veroeffentlichung: nur freigegebene, bei
-# 1.0 also 0x0B (Mega Drive, Dreamcast, SNES).
+# 1.0.1 also 0x1B (Mega Drive, Dreamcast, SNES, NES).
 if(NOT DEFINED MR_MODULE_ENTHALTEN)
-    set(MR_MODULE_ENTHALTEN 0x0B)
+    set(MR_MODULE_ENTHALTEN 0x1B)
 endif()
 file(GLOB_RECURSE MR_QUELLEN CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_LIST_DIR}/*.cpp" "${CMAKE_CURRENT_LIST_DIR}/*.h")

@@ -23,6 +23,7 @@
 #include "basis/ossc.h"
 #include "core/ra.h"
 #include "ed_usb.h"
+#include "groessenwahl.h"
 #include "md_romread_esp.h"
 #include "md_snoop_esp.h"
 #include "ra_cache.h"
@@ -134,25 +135,38 @@ private:
         ohneMapperGemeldet_ = false;
         // Genau einmal je Spiel: Das Hashen dauert Sekunden und belegt dabei
         // den ROM-Bus.
-        uint32_t rom = 0;
-        const std::string md5 = mdrom::detectRomMd5(ed, mdsnoop::kAddrSnoop, rom);
-        if (md5.empty()) return false;
-        ESP_LOGI(TAG, "Spiel erkannt, MD5 %s", md5.c_str());
+        uint32_t header = 0, groesser = 0;
+        if (!mdrom::romGroessen(ed, mdsnoop::kAddrSnoop, header, groesser)) return false;
 
         // Netzfehler sind kein "unbekannt": mehrfach versuchen und ehrlich melden.
         std::optional<long long> gid;
         std::string netzfehler;
-        for (int v = 1; v <= 3; ++v) {
-            try {
-                gid = client.ra_gameid(md5, true);
-                netzfehler.clear();
-                break;
-            } catch (const std::exception& e) {
-                netzfehler = e.what();
-                ESP_LOGW(TAG, "GameID-Abfrage fehlgeschlagen (Versuch %d von 3): %s", v, e.what());
-                if (v < 3) vTaskDelay(pdMS_TO_TICKS(3000));
+        auto hash = [&](uint32_t size) {
+            const std::string h = mdrom::md5Hex(ed, size, mdsnoop::kAddrSnoop);
+            if (!h.empty()) ESP_LOGI(TAG, "Spiel erkannt, MD5 %s (%u KB)", h.c_str(), (unsigned)(size / 1024));
+            return h;
+        };
+        auto kennt = [&](const std::string& h) {
+            gid.reset();
+            for (int v = 1; v <= 3; ++v) {
+                try {
+                    gid = client.ra_gameid(h, true);
+                    netzfehler.clear();
+                    return gid ? mdrom::Kennung::Bekannt : mdrom::Kennung::Unbekannt;
+                } catch (const std::exception& e) {
+                    netzfehler = e.what();
+                    ESP_LOGW(TAG, "GameID-Abfrage fehlgeschlagen (Versuch %d von 3): %s", v, e.what());
+                    if (v < 3) vTaskDelay(pdMS_TO_TICKS(3000));
+                }
             }
-        }
+            return mdrom::Kennung::Netzfehler;
+        };
+        const mdrom::Wahl wahl = mdrom::GroesseWaehlen(header, groesser, hash, kennt);
+        if (wahl.md5.empty()) return false;
+        const std::string md5 = wahl.md5;
+        const uint32_t rom = wahl.size;
+        // gid gehoert zum zuletzt abgefragten Hash; bei "beide unbekannt" ist er leer.
+        if (wahl.kennung != mdrom::Kennung::Bekannt) gid.reset();
         if (!netzfehler.empty()) {
             ESP_LOGI(TAG, "Internes RAM frei %u, groesster Block %u",
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),

@@ -24,6 +24,10 @@
 //     Puffers unvollstaendig zurueck, wird gar nicht wiederhergestellt und
 //     der zerstoerte Inhalt bleibt kommentarlos stehen. Hier wird in dem
 //     Fall vorher abgebrochen - dann ist nichts angefasst.
+//  3. Die Groessenprobe korrigiert die Header-Groesse nicht mehr selbst.
+//     Hinter einem Spiel koennen Reste eines frueher geladenen Spiels liegen.
+//     Die groessere Groesse ist Ersatzweg, wenn RA den Hash zur Header-Groesse
+//     nicht kennt (groessenwahl.h).
 //
 // Ebenfalls wichtig, aber ausserhalb dieser Datei geloest: die Erkennung
 // laeuft genau EINMAL je Spiel. Ein Fehler in der Spielwechsel-Erkennung
@@ -61,9 +65,12 @@ uint32_t romSizeProbe(EdUsb& ed, uint32_t base, uint32_t hdrSize);
 // Menuepuffer nicht an - nur 0xA000 und 0xA010.
 std::vector<uint8_t> romMd5(EdUsb& ed, uint32_t size, uint32_t base);
 
-// Kompletter Erkennungsweg wie MainWindow::detectGame() im PC-Werkzeug:
-// Kopfblock -> Groesse -> Groessenprobe -> MD5 als Hex-Zeichenkette.
-// Leer heisst fehlgeschlagen. `sizeOut` bekommt die verwendete Groesse.
-std::string detectRomMd5(EdUsb& ed, uint32_t base, uint32_t& sizeOut);
+// MD5 ueber die ersten `size` Byte als Hex-Zeichenkette, leer bei Fehler.
+std::string md5Hex(EdUsb& ed, uint32_t size, uint32_t base);
+
+// Kopfblock -> Groesse aus dem Header (`header`) und Groessenprobe. Liegen
+// hinter dem Spiel Daten, steht in `groesser` die verdoppelte Groesse
+// (sonst 0). Welche zaehlt, entscheidet groessenwahl.h. false: Header nicht lesbar.
+bool romGroessen(EdUsb& ed, uint32_t base, uint32_t& header, uint32_t& groesser);
 
 } // namespace mdrom

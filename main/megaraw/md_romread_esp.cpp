@@ -174,36 +174,33 @@ std::vector<uint8_t> romMd5(EdUsb& ed, uint32_t size, uint32_t base) {
     return std::vector<uint8_t>();
 }
 
-std::string detectRomMd5(EdUsb& ed, uint32_t base, uint32_t& sizeOut) {
-    sizeOut = 0;
-
-    std::vector<uint8_t> head = readHeaderSafe(ed, base);
-    uint32_t size = romSizeFromHeader(head);
-    if (size > 0) {
-        const uint32_t echt = romSizeProbe(ed, base, size);
-        if (echt > size) {
-            ESP_LOGI(TAG, "Header meldet %u KB, tatsaechlich %u KB - korrigiert.",
-                     (unsigned)(size / 1024), (unsigned)(echt / 1024));
-            size = echt;
-        }
-    }
-    if (size == 0) {
-        ESP_LOGW(TAG, "ROM-Header nicht lesbar - laeuft ein Spiel?");
-        return std::string();
-    }
-
+std::string md5Hex(EdUsb& ed, uint32_t size, uint32_t base) {
     ESP_LOGI(TAG, "ROM %u KB - Hash wird im Mapper gerechnet...", (unsigned)(size / 1024));
     std::vector<uint8_t> dig = romMd5(ed, size, base);
     if (dig.size() != 16) {
         ESP_LOGW(TAG, "Hash nicht fertig geworden.");
         return std::string();
     }
-
     char hex[33];
     for (int i = 0; i < 16; ++i) std::snprintf(hex + i * 2, 3, "%02x", dig[i]);
     hex[32] = '\0';
-    sizeOut = size;
-    return std::string(hex);
+    return hex;
 }
 
+bool romGroessen(EdUsb& ed, uint32_t base, uint32_t& header, uint32_t& groesser) {
+    groesser = 0;
+    std::vector<uint8_t> head = readHeaderSafe(ed, base);
+    header = romSizeFromHeader(head);
+    if (header == 0) {
+        ESP_LOGW(TAG, "ROM-Header nicht lesbar - laeuft ein Spiel?");
+        return false;
+    }
+    const uint32_t probe = romSizeProbe(ed, base, header);
+    if (probe > header) {
+        ESP_LOGI(TAG, "Header meldet %u KB, dahinter liegen Daten (%u KB) - Ersatzweg, falls unbekannt.",
+                 (unsigned)(header / 1024), (unsigned)(probe / 1024));
+        groesser = probe;
+    }
+    return true;
+}
 } // namespace mdrom
