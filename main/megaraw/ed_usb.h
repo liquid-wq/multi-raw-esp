@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -32,7 +33,20 @@ public:
     std::vector<uint8_t> memrd(uint32_t addr, uint32_t length);
     void memwr(uint32_t addr, const std::vector<uint8_t>& data);
 
+    // Dateizugriff des Mega EverDrive auf seine SD-Karte (nur big-endian),
+    // dieselben Befehle wie MEGA-RAW am PC. Rueckgabe 0 = ok, sonst Fehler.
+    // Pfad der gestarteten ROM-Datei.
+    int romPfad(std::string* aus);
+    // Groesse einer Datei; Ordner gelten als Fehler.
+    int dateiGroesse(const std::string& pfad, uint32_t* groesse);
+    // Liest die ersten `groesse` Byte in Stuecken zu 512 Byte; `teil` bekommt
+    // jedes Stueck und kann mit false abbrechen.
+    int dateiLesen(const std::string& pfad, uint32_t groesse,
+                   bool (*teil)(const uint8_t* daten, size_t n, void* arg), void* arg);
+
 private:
+    int statusCode();
+    bool senden(const std::vector<uint8_t>& p);
     void kopf(std::vector<uint8_t>& p, uint8_t code, uint32_t addr, uint32_t len) const;
     void zahl(std::vector<uint8_t>& p, uint32_t v) const;
 

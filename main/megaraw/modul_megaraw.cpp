@@ -1,8 +1,9 @@
 // MEGA-RAW auf dem Geraet: Mega EverDrive am USB-Host-Anschluss.
 //
-// Ablauf: Spiel ueber den MD5 erkennen, den der Mapper rechnet, Set holen,
-// Wertespiegel ueberwachen, Freischaltungen buchen. Start durch app_main beim
-// Anstecken, Ende beim Abziehen, Anmeldung gemeinsam fuer alle Module.
+// Ablauf: Spiel ueber den MD5 erkennen (aus der Datei auf der SD-Karte, sonst
+// den der Mapper rechnet), Set holen, Wertespiegel ueberwachen, Freischaltungen
+// buchen. Start durch app_main beim Anstecken, Ende beim Abziehen, Anmeldung
+// gemeinsam fuer alle Module.
 
 #include "modul.h"
 
@@ -26,6 +27,8 @@
 #include "groessenwahl.h"
 #include "md_romread_esp.h"
 #include "md_snoop_esp.h"
+#include "sd_md5.h"
+#include "esp_timer.h"
 #include "ra_cache.h"
 #include "ra_client.h"
 #include "ra_engine.h"
@@ -74,6 +77,57 @@ private:
 
     bool Weg() const { return leitung_.Getrennt(); }
     bool ohneMapperGemeldet_ = false;
+    // Einmal von der SD-Karte gerechnete MD5 (Pfad|Groesse|Vektor -> MD5)
+    std::map<std::string, std::string> sdCache_;
+
+    // Erkennung ueber die Datei auf der SD-Karte (wie MEGA-RAW am PC): Pfad der
+    // gestarteten ROM vom EverDrive, Datei ueber USB lesen, MD5 hier rechnen.
+    // Greift nicht in den laufenden Spielbus ein; der Hash im Mapper lieferte
+    // auf dem PRO bei groesseren Spielen wechselnde Ergebnisse.
+    std::string SdMd5(EdUsb& ed, uint32_t* groesse, std::string* grund) {
+        try {
+            std::string pfad;
+            int r = ed.romPfad(&pfad);
+            if (r != 0 || pfad.empty()) {
+                *grund = "Pfad nicht lesbar (" + std::to_string(r) + ")";
+                return std::string();
+            }
+            r = ed.dateiGroesse(pfad, groesse);
+            if (r != 0 || *groesse < 0x200 || *groesse > 0x800000) {
+                *grund = "Datei nicht lesbar (" + std::to_string(r) + ")";
+                return std::string();
+            }
+            const std::vector<uint8_t> vek = ed.memrd(mdsnoop::kAddrSnoop + 0xB005, 4);   // Vektor $78 (Mapper)
+            if (vek.size() != 4) {
+                *grund = "Vektor nicht lesbar";
+                return std::string();
+            }
+            char v[9];
+            std::snprintf(v, sizeof(v), "%02x%02x%02x%02x", vek[0], vek[1], vek[2], vek[3]);
+            const std::string schluessel = pfad + "|" + std::to_string(*groesse) + "|" + v;
+            const auto c = sdCache_.find(schluessel);
+            if (c != sdCache_.end()) return c->second;
+            mdrom::DateiMd5 m(vek.data());
+            const int64_t t0 = esp_timer_get_time();
+            r = ed.dateiLesen(pfad, *groesse, &mdrom::DateiMd5::Rueckruf, &m);
+            if (!m.passt()) {
+                *grund = "Datei passt nicht zum laufenden Spiel";
+                return std::string();
+            }
+            if (r != 0) {
+                *grund = "Lesefehler (" + std::to_string(r) + ")";
+                return std::string();
+            }
+            const std::string md5 = m.ende();
+            ESP_LOGI(TAG, "Datei auf der SD-Karte gelesen: %u KB in %d ms", (unsigned)(*groesse / 1024),
+                     (int)((esp_timer_get_time() - t0) / 1000));
+            sdCache_[schluessel] = md5;
+            return md5;
+        } catch (const std::exception& e) {
+            *grund = e.what();
+            return std::string();
+        }
+    }
 
     void Schleife() {
         std::string fehler;
@@ -133,10 +187,17 @@ private:
             return false;
         }
         ohneMapperGemeldet_ = false;
-        // Genau einmal je Spiel: Das Hashen dauert Sekunden und belegt dabei
-        // den ROM-Bus.
+        // Zuerst ueber die Datei auf der SD-Karte; nur wenn das nicht geht, der
+        // Hash im Mapper (genau einmal je Spiel, belegt dabei den ROM-Bus).
+        std::string sdGrund;
+        uint32_t sdGroesse = 0;
+        const std::string sdMd5 = SdMd5(ed, &sdGroesse, &sdGrund);
         uint32_t header = 0, groesser = 0;
-        if (!mdrom::romGroessen(ed, mdsnoop::kAddrSnoop, header, groesser)) return false;
+        if (sdMd5.empty()) {
+            ESP_LOGW(TAG, "Datei auf der SD-Karte nicht verwendbar (%s) - Erkennung ueber den Mapper.",
+                     sdGrund.c_str());
+            if (!mdrom::romGroessen(ed, mdsnoop::kAddrSnoop, header, groesser)) return false;
+        }
 
         // Netzfehler sind kein "unbekannt": mehrfach versuchen und ehrlich melden.
         std::optional<long long> gid;
@@ -161,7 +222,16 @@ private:
             }
             return mdrom::Kennung::Netzfehler;
         };
-        const mdrom::Wahl wahl = mdrom::GroesseWaehlen(header, groesser, hash, kennt);
+        mdrom::Wahl wahl;
+        if (!sdMd5.empty()) {
+            ESP_LOGI(TAG, "Spiel erkannt ueber die Datei auf der SD-Karte, MD5 %s (%u KB)", sdMd5.c_str(),
+                     (unsigned)(sdGroesse / 1024));
+            wahl.md5 = sdMd5;
+            wahl.size = sdGroesse;
+            wahl.kennung = kennt(sdMd5);
+        } else {
+            wahl = mdrom::GroesseWaehlen(header, groesser, hash, kennt);
+        }
         if (wahl.md5.empty()) return false;
         const std::string md5 = wahl.md5;
         const uint32_t rom = wahl.size;
