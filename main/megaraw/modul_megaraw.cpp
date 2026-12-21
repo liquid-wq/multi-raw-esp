@@ -25,6 +25,7 @@
 #include "core/ra.h"
 #include "ed_usb.h"
 #include "groessenwahl.h"
+#include "auswerter.h"
 #include "testregion.h"
 #include "bildpuffer.h"
 #include "basis/zugang.h"
@@ -592,6 +593,9 @@ private:
         std::vector<uint32_t> addrs;
         addrs.reserve(g.addr_map.size());
         for (const auto& kv : g.addr_map) addrs.push_back(kv.first);
+        std::vector<const Auswerter::Bedingungen*> bedingungen;
+        for (const auto& ac : g.achievements) bedingungen.push_back(&ac.rt->gruppen());
+        Auswerter auswerter(addrs, bedingungen);
         const auto build=snoop.build();
         Bildpuffer ring;
         zusatz::Steuerung popup;
@@ -609,7 +613,13 @@ private:
             snoop.resetMarks();
             ESP_LOGI(TAG,"Werte-Auslesung: Standardverfahren (Mitschnitt): %s.",kopieGrund.c_str());
         }
-        std::optional<RamMap> prev;
+        std::vector<uint8_t> werte(addrs.size(), 0);
+        std::vector<uint32_t> lage;
+        if (ring.p.ring)
+            for (auto a : addrs) lage.push_back(ring.p.lage.at(a & 65535));
+        const int regionsPlatz = auswerter.platz(ra_byte_to_phys(kRegionsbyte));
+        uint32_t rechenBilder = 0, rechenMax = 0;
+        uint64_t rechenSumme = 0;
         auto protokoll=[](const std::string& z){ESP_LOGI(TAG,"%s",z.c_str());};
         bool testNtsc = basis::TestregionNtsc();
         if (testNtsc) protokoll("Testregion NTSC: RA FFF9 Bit6 vor Auswertung geloescht.");
@@ -624,20 +634,24 @@ private:
                 continue;
             }
             popup.takt(snoop);
-            auto auswerten=[&](RamMap ram){
+            auto auswerten=[&](){
+                const int64_t rechenStart = esp_timer_get_time();
+                bool ausgeloest = false;
                 const bool neuNtsc = basis::TestregionNtsc();
                 if (neuNtsc != testNtsc) {
                     testNtsc = neuNtsc;
-                    prev.reset();
-                    for (auto& ac : g.achievements) if (ac.rt) ac.rt->reset();
+                    auswerter.vorgaengerVergessen();
+                    auswerter.trefferLoeschen();
                     protokoll(testNtsc ? "Testregion NTSC aktiv" : "Testregion Original aktiv");
                 }
-                TestregionAnwenden(ram, testNtsc);
-                if(prev){
-                    for(auto& ac:g.achievements){
-                        if(ac.triggered || ac.unsupported || !ac.rt) continue;
-                        if(ac.rt->update(ram,prev)){
+                TestregionAnwenden(werte.data(), regionsPlatz, testNtsc);
+                if(auswerter.beginne(werte.data())){
+                    for(size_t i=0;i<g.achievements.size();++i){
+                        auto& ac=g.achievements[i];
+                        if(ac.triggered || ac.unsupported) continue;
+                        if(auswerter.pruefe(i)){
                             ac.triggered=true;
+                            ausgeloest=true;
                             ESP_LOGI(TAG,"Ausgeloest [%lld] %s",ac.id,ac.title.c_str());
                             popup.freigeschaltet(ac.title);
                             led::feier();
@@ -647,33 +661,39 @@ private:
                         }
                     }
                 }
-                prev=std::move(ram);
+                auswerter.beende();
+                if (!ausgeloest) {
+                    const uint32_t us = (uint32_t)(esp_timer_get_time() - rechenStart);
+                    ++rechenBilder;
+                    rechenSumme += us;
+                    rechenMax = std::max(rechenMax, us);
+                }
             };
             if(ring.p.ring){
                 ring.lesen(snoop,esp_timer_get_time()/1000,[&](const Bytes& bild,bool luecke){
-                    if(luecke) for(auto& ac:g.achievements) if(ac.rt) ac.rt->reset();
-                    RamMap ram;
-                    ram.reserve(addrs.size());
-                    for(auto a:addrs) ram.emplace(a,bild.at(ring.p.lage.at(a&65535)));
-                    auswerten(std::move(ram));
+                    if(luecke) auswerter.trefferLoeschen();
+                    for(size_t i=0;i<lage.size();++i) werte[i]=bild.at(lage[i]);
+                    auswerten();
                 });
                 if(xTaskGetTickCount()-statistik>=pdMS_TO_TICKS(30000)){
                     statistik=xTaskGetTickCount();
                     ESP_LOGI(TAG,"Bildpuffer: %u gueltig, %u verworfen gesamt: alt=%u kurz=%u Marke=%u Stapel=%u Sperre=%u",
                              ring.gut,ring.verworfen,ring.alt,ring.kurz,ring.falsch,ring.stapel,ring.gesperrt);
+                    ESP_LOGI(TAG,"Auswertung: %u us je Bild, laengste %u us",
+                             unsigned(rechenBilder?rechenSumme/rechenBilder:0),unsigned(rechenMax));
+                    rechenBilder=rechenMax=0; rechenSumme=0;
                 }
             }else{
                 const std::map<int, std::vector<uint8_t>> blocks = snoop.readAll();
-                RamMap ram;
-                for (const auto& kv : g.addr_map) {
-                    const auto off = mdsnoop::wramOffset(kv.first);
-                    if (!off) { ram[kv.first] = 0; continue; }
+                for (size_t i = 0; i < addrs.size(); ++i) {
+                    werte[i] = 0;
+                    const auto off = mdsnoop::wramOffset(addrs[i]);
+                    if (!off) continue;
                     const auto it = blocks.find((int)(*off / mdsnoop::kBlockSize));
-                    const int idx = (int)(*off % mdsnoop::kBlockSize);
-                    ram[kv.first] = (it != blocks.end() && idx < (int)it->second.size())
-                                        ? it->second[idx] : 0;
+                    const size_t idx = *off % mdsnoop::kBlockSize;
+                    if (it != blocks.end() && idx < it->second.size()) werte[i] = it->second[idx];
                 }
-                auswerten(std::move(ram));
+                auswerten();
             }
             // Spielwechsel? Das Build-Byte faellt auf 0, sobald unser Core
             // nicht mehr laeuft; darueber laeuft jeder Spielwechsel.

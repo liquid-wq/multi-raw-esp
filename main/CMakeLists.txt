@@ -33,6 +33,7 @@ idf_component_register(
         "rawturn/core/ra.cpp"
         "rawturn/core/setup.cpp"
         "megaraw/modul_megaraw.cpp"
+        "megaraw/auswerter.cpp"
         "megaraw/ed_usb.cpp"
         "megaraw/hook_copy.cpp"
         "${MR_ZUSATZ}"
@@ -62,7 +63,7 @@ idf_component_register(
 # Build-Kennung: hochgezaehlte Nummer (bei jeder Aenderung erhoehen) und ein
 # Fingerabdruck ueber alle Quelldateien. Im Zweifel gilt der Fingerabdruck.
 # Erscheint als erste Zeile beim Start und im Einrichtungswerkzeug.
-set(MR_BUILD 73)
+set(MR_BUILD 77)
 # Enthaltene Werkzeuge (Bits wie basis/zugang.h: MEGA 1, DREAM 2, TURN 4, SNES 8,
 # NES 16). Entwicklung: alle (0x1F). Veroeffentlichung: nur freigegebene, bei
 # 1.0.1 also 0x1B (Mega Drive, Dreamcast, SNES, NES).

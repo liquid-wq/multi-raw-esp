@@ -74,6 +74,7 @@ public:
     bool update(const RamMap& ram, const std::optional<RamMap>& prev);
 
     bool unsupported() const { return unsupported_; }
+    const std::vector<std::vector<Condition>>& gruppen() const { return groups_; }
 
 private:
     std::vector<std::vector<Condition>> groups_;
