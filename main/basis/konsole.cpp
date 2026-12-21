@@ -206,6 +206,15 @@ void Befehl(const std::string& zeile) {
             Antwort("FEHLER keine verschluesselte Sitzung");
         else
             Antwort("APPW " + Hex(n) + " " + Hex(g) + " " + Hex(tag));
+    } else if (b == "MRTESTREGION") {
+        if (t.size() != 2 || (t[1] != "0" && t[1] != "1")) {
+            Antwort("FEHLER TESTREGION 0/1"); return;
+        }
+        if (!TestregionSpeichern(t[1] == "1")) {
+            Antwort("FEHLER Speichern im Flash fehlgeschlagen"); return;
+        }
+        ESP_LOGI(TAG, "Testregion: %s", TestregionNtsc() ? "NTSC" : "Original");
+        Antwort(std::string("TESTREGION ") + (TestregionNtsc() ? "1" : "0"));
     } else if (b == "MRMODULE") {
         // ohne Wert: abfragen; mit Wert (Bitmaske, dezimal): speichern
         if (t.size() >= 2) {

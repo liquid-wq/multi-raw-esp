@@ -50,6 +50,10 @@ uint32_t ModuleEnthalten();
 // Installierte Werkzeuge (vom Nutzer gewaehlt) UND enthalten.
 uint32_t ModuleLaden();
 bool ModuleSpeichern(uint32_t maske);
+
+// Nur durch die Testeinstellung der PC-Einrichtung gesetzt. Standard: aus.
+bool TestregionNtsc();
+bool TestregionSpeichern(bool ntsc);
 // Bit zum Modulnamen ("MEGA-RAW"), 0 bei unbekanntem Namen.
 uint32_t ModulBit(const std::string& name);
 

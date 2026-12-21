@@ -1,4 +1,5 @@
 #include "md_snoop_esp.h"
+#include <algorithm>
 #include <cstdio>
 
 namespace mdsnoop {
@@ -33,6 +34,60 @@ bool MdSnoop::menuActive() {
     auto b = ed_.memrd(base_ + kStatOffset, 1);
     if (b.empty()) return false;
     return (b[0] & 0x08) != 0;
+}
+
+void MdSnoop::cpyEnable(bool on, bool ring, int rsz, bool post, bool hint) {
+    int v = on ? (ring ? 0x03 | ((rsz & 3) << 2) : 0x01) | (post ? 0x10 : 0x00) | (hint ? 0x20 : 0x00) : 0x00;
+    ed_.memwr(base_ + kCpyCtlOffset, Bytes(1, (uint8_t)v));
+}
+
+void MdSnoop::programRing(int bloecke) {
+    // Ziel $1F0000 + Position: der Mapper nimmt Block = Position / 64 als
+    // Index der Zuordnung, also Block k -> Slot k.
+    Bytes table(kBlockCount, 0);
+    for (int k = 0; k < bloecke && k < 16; ++k) table[(size_t)k] = (uint8_t)(0x80 | k);
+    ed_.memwr(base_ + kPmapOffset, table);
+    slots_.clear();
+}
+
+uint8_t MdSnoop::ringStatus() {
+    Bytes b = ed_.memrd(base_ + kRingStatOffset, 1);
+    if (b.empty()) throw SnoopError("Bildzähler (B002) nicht lesbar");
+    return b[0];
+}
+
+Bytes MdSnoop::readRing(int lauf, int abschnittBytes, int laenge) {
+    const int tiefe = 8192 / abschnittBytes;
+    return ed_.memrd(base_ + kValOffset + (uint32_t)((lauf % tiefe) * abschnittBytes), (uint32_t)laenge);
+}
+
+uint8_t MdSnoop::cpyStatus() {
+    auto b = ed_.memrd(base_ + kCpyCtlOffset, 1);
+    if (b.empty()) throw SnoopError("Kopierstatus (B00D) nicht lesbar");
+    return b[0];
+}
+
+void MdSnoop::cpyUpload(const std::vector<uint8_t>& programm) {
+    // In Stuecken wie md_romread_esp: grosse USB-Transfers sind hier ungeprueft
+    for (size_t pos = 0; pos < programm.size(); pos += 1024) {
+        const size_t n = std::min<size_t>(1024, programm.size() - pos);
+        ed_.memwr(base_ + kCpyOffset + (uint32_t)pos,
+                  std::vector<uint8_t>(programm.begin() + (long)pos, programm.begin() + (long)(pos + n)));
+    }
+}
+
+std::vector<uint8_t> MdSnoop::cpyRead(uint32_t laenge) {
+    std::vector<uint8_t> aus;
+    for (uint32_t pos = 0; pos < laenge; pos += 1024) {
+        const uint32_t n = std::min<uint32_t>(1024, laenge - pos);
+        const auto t = ed_.memrd(base_ + kCpyOffset + pos, n);
+        aus.insert(aus.end(), t.begin(), t.end());
+    }
+    return aus;
+}
+
+std::vector<uint8_t> MdSnoop::readReg(uint32_t offset, uint32_t laenge) {
+    return ed_.memrd(base_ + offset, laenge);
 }
 
 void MdSnoop::resetMarks() {

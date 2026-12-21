@@ -25,6 +25,11 @@
 #include "core/ra.h"
 #include "ed_usb.h"
 #include "groessenwahl.h"
+#include "testregion.h"
+#include "bildpuffer.h"
+#include "basis/zugang.h"
+#include "interruptwahl.h"
+#include "zusatz.h"
 #include "md_romread_esp.h"
 #include "md_snoop_esp.h"
 #include "sd_md5.h"
@@ -58,7 +63,7 @@ public:
         geraet_ = g;
         anmeldung_ = a;
         laeuft_ = true;
-        // 32 KByte: TLS und Ausnahmen.
+        // 32 KByte wie der Haupttask: TLS und Ausnahmen.
         if (xTaskCreatePinnedToCore(&MegaRaw::Aufgabe, "megaraw", 32768, this, 5, nullptr,
                                     1) != pdPASS) {
             laeuft_ = false;
@@ -189,6 +194,12 @@ private:
         ohneMapperGemeldet_ = false;
         // Zuerst ueber die Datei auf der SD-Karte; nur wenn das nicht geht, der
         // Hash im Mapper (genau einmal je Spiel, belegt dabei den ROM-Bus).
+        // Der Mapper uebernimmt den Vektor $78 (B005) erst beim ersten
+        // VBlank-Interrupt des Spiels; vorher passt der Vergleich mit der
+        // Datei nicht. Manche Spiele schalten den VBlank am Anfang ab. Laeuft
+        // ein Spiel ganz ohne VBlank, bleibt der Hash im Mapper wie bisher.
+        const int vb = AufVblankWarten(snoop, 5000, 20000);
+        if (vb < 0) return false;
         std::string sdGrund;
         uint32_t sdGroesse = 0;
         const std::string sdMd5 = SdMd5(ed, &sdGroesse, &sdGrund);
@@ -388,25 +399,221 @@ private:
         }
     }
 
-    // Liest laufend die Werte der beobachteten Adressen und wertet aus. Kehrt
-    // zurueck bei Spielwechsel (Mapper weg) oder Trennung.
+    // Wartet, bis das Kopierprogramm-Steuerbyte (B00D) den gewuenschten Stand
+    // meldet: Bit 2 = laeuft. Beim Abschalten auch Bit 7 (ausstehender Lauf).
+    bool KopieStatus(mdsnoop::MdSnoop& snoop, bool wirksam) {
+        const TickType_t start = xTaskGetTickCount();
+        while (xTaskGetTickCount()-start < pdMS_TO_TICKS(1000)) {
+            const uint8_t s = snoop.cpyStatus();
+            if (wirksam ? (s & 0x04) != 0 : (s & 0x84) == 0) return true;
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        return false;
+    }
+
+    // Wartet, bis der VBlank-Zaehler sich bewegt. Manche Spiele schalten den
+    // VBlank-Interrupt nach dem Start, auf dem Titelbild oder im Menue ab
+    // (Thunder Force IV); ein Kopierprogramm, das in dieser Zeit
+    // eingeschaltet wird, wird nie wirksam. Spiele ganz ohne VBlank-Interrupt
+    // (z. B. Moonwalker) laufen dagegen mit HBlank: zaehlt nur der HBlank
+    // ueber laengere Zeit (ohneVblankMs), wird nicht weiter gewartet.
+    // 1: VBlank kommt, 0: Spiel laeuft ohne VBlank, 2: maxMs abgelaufen,
+    // -1: Spiel verlassen/getrennt.
+    // maxMs > 0: hoechstens so lange warten (Rueckgabe 2).
+    int AufVblankWarten(mdsnoop::MdSnoop& snoop, int ohneVblankMs, int maxMs = 0) {
+        std::vector<uint8_t> a = snoop.readReg(mdsnoop::kVblankOffset, 2);
+        std::vector<uint8_t> h = snoop.readReg(mdsnoop::kHintOffset, 1);
+        bool gemeldet = false;
+        int nurHblankMs = 0, hStillMs = 0;
+        for (int i = 0;; ++i) {
+            if (Weg()) return -1;
+            vTaskDelay(pdMS_TO_TICKS(100));
+            const std::vector<uint8_t> b = snoop.readReg(mdsnoop::kVblankOffset, 2);
+            if (b != a) return 1;
+            a = b;
+            const std::vector<uint8_t> h2 = snoop.readReg(mdsnoop::kHintOffset, 1);
+            // Der Zaehler ist ein Byte und laeuft schnell um; ein einzelner
+            // gleicher Wert heisst nicht, dass der HBlank steht. Erst nach 1 s
+            // ohne jede Aenderung neu zaehlen.
+            if (h2 != h) {
+                nurHblankMs += 100;
+                hStillMs = 0;
+            } else if ((hStillMs += 100) >= 1000) {
+                nurHblankMs = 0;
+            }
+            h = h2;
+            if (nurHblankMs >= ohneVblankMs) {
+                ESP_LOGI(TAG, "Spiel laeuft ohne VBlank-Interrupt.");
+                return 0;
+            }
+            if (maxMs > 0 && (i + 1) * 100 >= maxMs) return 2;
+            if (i % 20 == 19) {
+                if (!MapperDa(snoop)) return -1;
+                if (!gemeldet) {
+                    ESP_LOGI(TAG, "Werte-Auslesung: warte, bis das Spiel laeuft ...");
+                    gemeldet = true;
+                }
+            }
+        }
+    }
+
+    bool KopieEinrichten(mdsnoop::MdSnoop& s,const std::vector<uint32_t>& addrs,
+                          Bildpuffer& ring,zusatz::Steuerung& popup,std::string* grund=nullptr) {
+        auto begruenden=[&](const std::string& text){if(grund)*grund=text;};
+        begruenden("Kopierprogramm nicht eingerichtet");
+        const int build=s.build();
+        if(build<128) { begruenden("Mapper-Build unter 128"); return false; }
+        const bool core=build>=132 && s.readReg(0xB003,1).at(0)==1;
+        const bool historie=core && build==142;
+        using IW=interruptwahl::Weg;
+        interruptwahl::Wahl wahl;
+        auto pause=[](int ms){vTaskDelay(pdMS_TO_TICKS(ms));};
+        auto probe=[&](){
+            interruptwahl::Probe p;
+            const auto status=s.readReg(0xB001,1);
+            const auto v=s.readReg(0xB00A,2);
+            const auto h=s.readReg(0xD0F7,1);
+            p.gueltig=status.size()==1 && v.size()==2 && h.size()==1 && !(status[0]&0xc0);
+            if(p.gueltig){p.status=status[0]; p.h=h[0]; p.v=v[0]*256+v[1];}
+            return p;
+        };
+        auto waehlen=[&](){
+            bool da=true;
+            unsigned zaehler=0;
+            return interruptwahl::Warten(wahl,probe,[]{return uint64_t(esp_timer_get_time()/1000);},
+                [&](){pause(100); if(++zaehler%10==0) da=s.build()==build;},
+                [&](){return da && !Weg();});
+        };
+        auto aus=[&](){
+            s.cpyEnable(false);
+            if(!KopieStatus(s,false)) throw mdsnoop::SnoopError("Kopierprogramm noch aktiv");
+            popup.aus();
+        };
+        aus();
+        bool hint=false;
+        if(historie){
+            const auto start=esp_timer_get_time();
+            auto weg=waehlen();
+            if(weg==IW::Abbruch) return false;
+            hint=weg==IW::HBlank;
+            ESP_LOGI(TAG,"Interruptwahl B001: %s (%d ms)",hint?"H":"V",int((esp_timer_get_time()-start)/1000));
+        }else if(build>=135){
+            const int vb=AufVblankWarten(s,60000,60000);
+            if(vb<0) return false;
+            if(vb!=1){
+                const auto a=probe();
+                pause(300);
+                const auto b=probe();
+                hint=a.gueltig && b.gueltig && a.v==b.v && a.h!=b.h;
+            }
+        }
+        // Auf CORE 142 bleibt eine einmal beobachtete VBlank-Historie erhalten.
+        for(int stufe=0;stufe<3 && !Weg();++stufe){
+            const bool post=!hint && stufe==0, ringAn=stufe<2;
+            if((post && build<133) || (ringAn && build<131)) continue;
+            const char* name=hint?"W+F+H":post?"W+F+P":ringAn?"W+F":"W";
+            try {
+                hookcopy::Programm p;
+                bool mit=core && build>=137 && !hint && zusatz::verfuegbar();
+                auto erzeuge=[&](bool an){
+                    return hookcopy::erzeuge(hookcopy::Weg::W,addrs,ringAn,post,hint,an,true);
+                };
+                try {p=erzeuge(mit);}
+                catch(const hookcopy::HookCopyError&){if(!mit)throw; p=erzeuge(false);}
+                if(p.takte>(ringAn?hookcopy::kMaxTakteRing:hookcopy::kMaxTakte))
+                    throw mdsnoop::SnoopError("Last zu hoch");
+                if(s.build()!=build) return false;
+                const auto prog=hookcopy::bytes(p);
+                s.cpyUpload(prog);
+                if(s.cpyRead(prog.size())!=prog || popup.hochladen(s,p))
+                    throw mdsnoop::SnoopError("Ruecklesen fehlgeschlagen");
+                popup.vorbereiten(s,p);
+                if(ringAn) s.programRing((p.groesse+63)/64);
+                else s.program(addrs);
+                s.resetMarks();
+                pause(50);
+                if(historie){
+                    const auto weg=waehlen();
+                    if(weg==IW::Abbruch) return false;
+                    if((weg==IW::HBlank)!=hint){
+                        hint=weg==IW::HBlank;
+                        popup.aus();
+                        stufe=-1;
+                        continue;
+                    }
+                }else if(hint){
+                    auto h=s.readReg(0xD0F7,1);
+                    while(!Weg() && s.build()==build && h==s.readReg(0xD0F7,1)) pause(100);
+                }else if(AufVblankWarten(s,60000,60000)!=1) { begruenden("Kein VBlank innerhalb der Wartezeit"); break; }
+                if(Weg() || s.build()!=build) return false;
+                s.cpyEnable(true,ringAn,p.rsz,post,hint);
+                if(!KopieStatus(s,true)) throw mdsnoop::SnoopError("Einschalten fehlgeschlagen");
+                if(ringAn){
+                    if((s.cpyStatus()&0x78)!=(8|(p.rsz<<4)|(post?64:0)))
+                        throw mdsnoop::SnoopError("Bildpuffer nicht wirksam");
+                    int a=0,b=0;
+                    for(int i=0;i<3;i++){
+                        pause(i?500:200);
+                        a=s.ringStatus()&127;
+                        pause(i?300:100);
+                        b=s.ringStatus()&127;
+                        if(a!=b) break;
+                    }
+                    const int nr=(b+127)&127;
+                    auto bild=s.readRing(nr,p.abschnitt,p.groesse);
+                    int stand=s.ringStatus()&127;
+                    if(a==b || Bildpuffer::diff(stand,nr)>=p.tiefe || bild.size()<p.groesse ||
+                       bild[p.pruefPos]*256+bild[p.pruefPos+1]!=hookcopy::kPruefwert)
+                        throw mdsnoop::SnoopError("Bildzaehler oder Pruefwert ungueltig");
+                    if(post || hint) ring.fehler=s.readReg(0xB004,1).at(0);
+                }else{
+                    pause(200);
+                    auto adr=0xff0000u|p.pruefOff;
+                    auto b=s.read(adr,2);
+                    if(b.at(0)*256+b.at(1)!=hookcopy::kPruefwert || !s.written(adr) || !s.written(adr+1))
+                        throw mdsnoop::SnoopError("Pruefwert oder Marken fehlen");
+                }
+                popup.aktivieren(p);
+                ESP_LOGI(TAG,"Modus %s aktiv (Last %d, Tiefe %d, %u Byte)",name,p.takte,p.tiefe,unsigned(p.groesse));
+                ring.p=std::move(p);
+                return true;
+            }catch(const std::exception& e){
+                ESP_LOGW(TAG,"Modus %s: %s",name,e.what());
+                begruenden(std::string(name)+": "+e.what());
+                if(Weg() || s.build()!=build) return false;
+                aus();
+            }
+            if(hint) break;
+        }
+        return false;
+    }
+
     void Ueberwachen(mdsnoop::MdSnoop& snoop, Game& g) {
         std::vector<uint32_t> addrs;
         addrs.reserve(g.addr_map.size());
         for (const auto& kv : g.addr_map) addrs.push_back(kv.first);
-        try {
-            const auto m = snoop.program(addrs);
+        const auto build=snoop.build();
+        Bildpuffer ring;
+        zusatz::Steuerung popup;
+        popup.log=[](const std::string& msg){ ESP_LOGI(TAG,"%s",msg.c_str()); };
+        led::zeige(offene_.empty() ? led::Zustand::Bereit : led::Zustand::Nacharbeit);
+        ESP_LOGI(TAG,"%u Adressen in %u Bloecken",unsigned(addrs.size()),
+                 unsigned(hookcopy::bloecke(hookcopy::offsets(addrs)).size()));
+        const char* geraet=build>=132 ? (snoop.readReg(0xB003,1).at(0)==1 ? "CORE" : "PRO") : "unbekannt";
+        ESP_LOGI(TAG,"Spielstart: Geraet %s, Mapper-Build %u, %u Adressen",geraet,unsigned(build),unsigned(addrs.size()));
+        std::string kopieGrund;
+        if(!KopieEinrichten(snoop,addrs,ring,popup,&kopieGrund)){
+            if(Weg() || !MapperDa(snoop) || snoop.build()!=build) return;
+            popup.aus();
+            snoop.program(addrs);
             snoop.resetMarks();
-            ESP_LOGI(TAG, "Blockzuordnung geschrieben: %d Adressen in %d Bloecken.",
-                     (int)addrs.size(), (int)m.size());
-        } catch (const mdsnoop::SnoopError& e) {
-            ESP_LOGE(TAG, "Set passt nicht in den Spiegel: %s", e.what());
-            vTaskDelay(pdMS_TO_TICKS(30000));
-            return;
+            ESP_LOGI(TAG,"Werte-Auslesung: Standardverfahren (Mitschnitt): %s.",kopieGrund.c_str());
         }
-
-        RamMap prev;
-        bool prev_da = false;
+        std::optional<RamMap> prev;
+        auto protokoll=[](const std::string& z){ESP_LOGI(TAG,"%s",z.c_str());};
+        bool testNtsc = basis::TestregionNtsc();
+        if (testNtsc) protokoll("Testregion NTSC: RA FFF9 Bit6 vor Auswertung geloescht.");
+        TickType_t statistik=xTaskGetTickCount();
         int pruef_takt = 0, nachbuch_takt = 0;
         TickType_t ping_zuletzt = xTaskGetTickCount();
         led::zeige(offene_.empty() ? led::Zustand::Bereit : led::Zustand::Nacharbeit);
@@ -416,32 +623,58 @@ private:
                 vTaskDelay(pdMS_TO_TICKS(100));
                 continue;
             }
-            const std::map<int, std::vector<uint8_t>> blocks = snoop.readAll();
-            RamMap ram;
-            for (const auto& kv : g.addr_map) {
-                const auto off = mdsnoop::wramOffset(kv.first);
-                if (!off) { ram[kv.first] = 0; continue; }
-                const auto it = blocks.find((int)(*off / mdsnoop::kBlockSize));
-                const int idx = (int)(*off % mdsnoop::kBlockSize);
-                ram[kv.first] = (it != blocks.end() && idx < (int)it->second.size())
-                                    ? it->second[idx] : 0;
-            }
-
-            if (prev_da) {
-                for (AchievementInfo& ac : g.achievements) {
-                    if (ac.triggered || ac.unsupported) continue;
-                    if (ac.rt->update(ram, prev)) {
-                        ac.triggered = true;
-                        led::feier();
-                        basis::OsscZeigen(ac.title, ac.desc, ac.points);
-                        Buchen(ac);
-                        ListeMelden(g);
+            popup.takt(snoop);
+            auto auswerten=[&](RamMap ram){
+                const bool neuNtsc = basis::TestregionNtsc();
+                if (neuNtsc != testNtsc) {
+                    testNtsc = neuNtsc;
+                    prev.reset();
+                    for (auto& ac : g.achievements) if (ac.rt) ac.rt->reset();
+                    protokoll(testNtsc ? "Testregion NTSC aktiv" : "Testregion Original aktiv");
+                }
+                TestregionAnwenden(ram, testNtsc);
+                if(prev){
+                    for(auto& ac:g.achievements){
+                        if(ac.triggered || ac.unsupported || !ac.rt) continue;
+                        if(ac.rt->update(ram,prev)){
+                            ac.triggered=true;
+                            ESP_LOGI(TAG,"Ausgeloest [%lld] %s",ac.id,ac.title.c_str());
+                            popup.freigeschaltet(ac.title);
+                            led::feier();
+                            basis::OsscZeigen(ac.title,ac.desc,ac.points);
+                            Buchen(ac);
+                            ListeMelden(g);
+                        }
                     }
                 }
+                prev=std::move(ram);
+            };
+            if(ring.p.ring){
+                ring.lesen(snoop,esp_timer_get_time()/1000,[&](const Bytes& bild,bool luecke){
+                    if(luecke) for(auto& ac:g.achievements) if(ac.rt) ac.rt->reset();
+                    RamMap ram;
+                    ram.reserve(addrs.size());
+                    for(auto a:addrs) ram.emplace(a,bild.at(ring.p.lage.at(a&65535)));
+                    auswerten(std::move(ram));
+                });
+                if(xTaskGetTickCount()-statistik>=pdMS_TO_TICKS(30000)){
+                    statistik=xTaskGetTickCount();
+                    ESP_LOGI(TAG,"Bildpuffer: %u gueltig, %u verworfen gesamt: alt=%u kurz=%u Marke=%u Stapel=%u Sperre=%u",
+                             ring.gut,ring.verworfen,ring.alt,ring.kurz,ring.falsch,ring.stapel,ring.gesperrt);
+                }
+            }else{
+                const std::map<int, std::vector<uint8_t>> blocks = snoop.readAll();
+                RamMap ram;
+                for (const auto& kv : g.addr_map) {
+                    const auto off = mdsnoop::wramOffset(kv.first);
+                    if (!off) { ram[kv.first] = 0; continue; }
+                    const auto it = blocks.find((int)(*off / mdsnoop::kBlockSize));
+                    const int idx = (int)(*off % mdsnoop::kBlockSize);
+                    ram[kv.first] = (it != blocks.end() && idx < (int)it->second.size())
+                                        ? it->second[idx] : 0;
+                }
+                auswerten(std::move(ram));
             }
-            prev = ram;
-            prev_da = true;
-
             // Spielwechsel? Das Build-Byte faellt auf 0, sobald unser Core
             // nicht mehr laeuft; darueber laeuft jeder Spielwechsel.
             if (++pruef_takt >= 120) {
@@ -497,7 +730,7 @@ private:
                          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
                 if (!sitzung_.Ping(spiel_id_, spiel_hash_, false)) ESP_LOGW(TAG, "Lebenszeichen an RA fehlgeschlagen.");
             }
-            vTaskDelay(pdMS_TO_TICKS(16));
+            vTaskDelay(pdMS_TO_TICKS(ring.p.ring ? 8 : 16));
         }
     }
 

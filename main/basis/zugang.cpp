@@ -2,6 +2,7 @@
 
 #include "esp_random.h"
 #include "nvs.h"
+#include <atomic>
 
 namespace basis {
 namespace {
@@ -115,6 +116,34 @@ bool ModuleSpeichern(uint32_t maske) {
     if (nvs_open("module", NVS_READWRITE, &h) != ESP_OK) return false;
     const bool ok = nvs_set_u32(h, "aktiv", maske & kModuleAlle) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
+    return ok;
+}
+
+namespace {
+std::atomic<bool>& Testregion() {
+    static std::atomic<bool> wert{[] {
+        nvs_handle_t h;
+        uint8_t n = 0;
+        if (nvs_open("test", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_u8(h, "ntsc", &n) != ESP_OK) n = 0;
+            nvs_close(h);
+        }
+        return n == 1;
+    }()};
+    return wert;
+}
+}
+
+bool TestregionNtsc() { return Testregion().load(); }
+
+bool TestregionSpeichern(bool ntsc) {
+    auto& wert = Testregion();
+    if (wert.load() == ntsc) return true;
+    nvs_handle_t h;
+    if (nvs_open("test", NVS_READWRITE, &h) != ESP_OK) return false;
+    const bool ok = nvs_set_u8(h, "ntsc", ntsc ? 1 : 0) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    if (ok) wert.store(ntsc);
     return ok;
 }
 

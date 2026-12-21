@@ -4,6 +4,13 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/basis/ossc.cpp")
 else()
     set(MR_OSSC "basis/ossc_leer.cpp")
 endif()
+# Optional extension of the copy program: pass its source file as MR_ZUSATZ_DATEI.
+# Without it megaraw/zusatz_leer.cpp is built (the copy program stays unchanged).
+if(DEFINED MR_ZUSATZ_DATEI)
+    set(MR_ZUSATZ "${MR_ZUSATZ_DATEI}")
+else()
+    set(MR_ZUSATZ "megaraw/zusatz_leer.cpp")
+endif()
 
 idf_component_register(
     SRCS
@@ -27,6 +34,8 @@ idf_component_register(
         "rawturn/core/setup.cpp"
         "megaraw/modul_megaraw.cpp"
         "megaraw/ed_usb.cpp"
+        "megaraw/hook_copy.cpp"
+        "${MR_ZUSATZ}"
         "megaraw/json.cpp"
         "megaraw/md_romread_esp.cpp"
         "megaraw/md_snoop_esp.cpp"
@@ -53,7 +62,7 @@ idf_component_register(
 # Build-Kennung: hochgezaehlte Nummer (bei jeder Aenderung erhoehen) und ein
 # Fingerabdruck ueber alle Quelldateien. Im Zweifel gilt der Fingerabdruck.
 # Erscheint als erste Zeile beim Start und im Einrichtungswerkzeug.
-set(MR_BUILD 59)
+set(MR_BUILD 73)
 # Enthaltene Werkzeuge (Bits wie basis/zugang.h: MEGA 1, DREAM 2, TURN 4, SNES 8,
 # NES 16). Entwicklung: alle (0x1F). Veroeffentlichung: nur freigegebene, bei
 # 1.0.1 also 0x1B (Mega Drive, Dreamcast, SNES, NES).
@@ -62,6 +71,9 @@ if(NOT DEFINED MR_MODULE_ENTHALTEN)
 endif()
 file(GLOB_RECURSE MR_QUELLEN CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_LIST_DIR}/*.cpp" "${CMAKE_CURRENT_LIST_DIR}/*.h")
+if(DEFINED MR_ZUSATZ_DATEI)
+    list(APPEND MR_QUELLEN "${MR_ZUSATZ}")
+endif()
 list(SORT MR_QUELLEN)
 set(MR_ALLES "")
 foreach(f ${MR_QUELLEN})

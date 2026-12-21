@@ -13,7 +13,10 @@
 // std::vector<uint8_t>, EdSerial -> EdUsb (siehe ed_usb.h), QString-Format
 // in einer Fehlermeldung -> snprintf.
 
+using Bytes = std::vector<uint8_t>;
 namespace mdsnoop {
+constexpr uint32_t kRingStatOffset = 0xB002;
+
 
 constexpr uint32_t kAddrSnoop  = 0x1830000;
 
@@ -23,6 +26,14 @@ constexpr uint32_t kPmapOffset = 0x3000;
 constexpr uint32_t kCtlOffset  = 0x4000;
 constexpr uint32_t kCtrlStatOffset = 0xB009;
 constexpr uint32_t kStatOffset = 0xB001;
+// Kopierprogramm (Mapper ab Build 128): Programmspeicher und Steuerbyte
+constexpr uint32_t kCpyOffset    = 0xE000;
+constexpr uint32_t kCpyCtlOffset = 0xB00D;
+// VBlank-Vektorabrufe (B00A-B, nur solange der Hook aktiv ist)
+constexpr uint32_t kVblankOffset = 0xB00A;
+// HBlank-Interrupts (D0F7, 1 Byte)
+constexpr uint32_t kHintOffset   = 0xD0F7;
+constexpr uint32_t kHintCntOffset = kHintOffset;
 
 constexpr int kBlockSize  = 64;
 constexpr int kSlotCount  = 128;
@@ -46,6 +57,22 @@ public:
     uint8_t ctrlStatus();
     bool menuActive();
     void resetMarks();
+    // Kopierprogramm: Freigabe (B00D Bit 0, wirksam beim naechsten
+    // VBlank-Vektor), Status (Bit 2 = laeuft), Programm hochladen/zuruecklesen
+    void cpyEnable(bool on, bool ring = false, int rsz = 0, bool post = false, bool hint = false);
+    void programRing(int bloecke);
+    uint8_t ringStatus();
+    Bytes readRing(int lauf, int abschnittBytes, int laenge);
+    void schreibeReg(uint32_t offset, const Bytes& daten) {
+        for (size_t i=0; i<daten.size(); i+=512) {
+            size_t n = daten.size()-i > 512 ? 512 : daten.size()-i;
+            ed_.memwr(base_+offset+i, Bytes(daten.begin()+i, daten.begin()+i+n));
+        }
+    }
+    uint8_t cpyStatus();
+    void cpyUpload(const std::vector<uint8_t>& programm);
+    std::vector<uint8_t> cpyRead(uint32_t laenge);
+    std::vector<uint8_t> readReg(uint32_t offset, uint32_t laenge);
 
     void clearMap();
     std::map<int, int> program(const std::vector<uint32_t>& addrs);

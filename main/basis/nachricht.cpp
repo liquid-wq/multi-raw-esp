@@ -16,7 +16,7 @@ namespace basis {
 namespace {
 
 const char* TAG = "NACHRICHT";
-const char* kHost = "liquid-wq.github.io";
+const char* kHost = "raw-tools.de";
 const char* kBereich = "nachricht";
 constexpr int kAnzeigen = 3;                         // so viele Spielstarts lang
 constexpr int64_t kNachSpielstartUs = 15 * 1000000LL;  // nach der Spielmeldung
