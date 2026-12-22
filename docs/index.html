@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MULTI-RAW ESP — RetroAchievements on real consoles, wireless and without a PC</title>
 <meta name="author" content="Liqui">
-<meta name="description" content="MULTI-RAW ESP moves the RAW tools into a small ESP32 board. It talks to your console's cartridge or adapter, to RetroAchievements over your WiFi and to the OSSC. Your PC can stay off. Starts with Mega Drive, Dreamcast and SNES.">
+<meta name="description" content="MULTI-RAW ESP moves the RAW tools into a small ESP32 board. It talks to your console's cartridge or adapter, to RetroAchievements over your WiFi and to the OSSC. Your PC can stay off. For Mega Drive, Dreamcast, SNES and Saturn.">
 <link rel="canonical" href="https://liquid-wq.github.io/multi-raw-esp/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Liqui">
@@ -116,7 +116,7 @@ section p{color:var(--ink-dim);font-size:15px;line-height:1.75;margin:0 0 12px}
 section p b,li b{color:var(--ink);font-weight:500}
 
 .tools{display:grid;gap:18px}
-@media(min-width:820px){.tools{grid-template-columns:repeat(3,1fr)}}
+@media(min-width:820px){.tools{grid-template-columns:repeat(2,1fr)}}
 .tool{border:1px solid var(--line);padding:22px 22px 18px;position:relative;overflow:hidden}
 .tool::before{content:'';position:absolute;inset:0;pointer-events:none;opacity:.5;
   background:radial-gradient(ellipse at 50% 120%,var(--glow) 0%,transparent 70%)}
@@ -125,6 +125,7 @@ section p b,li b{color:var(--ink);font-weight:500}
 .tool--md{--farbe:var(--md);--glow:rgba(255,180,84,.12)}
 .tool--dc{--farbe:#ff8a3d;--glow:rgba(255,138,61,.12)}
 .tool--snes{--farbe:var(--snes);--glow:rgba(180,156,255,.12)}
+.tool--sat{--farbe:var(--sat);--glow:rgba(92,200,255,.12)}
 .more{margin-top:16px;font-size:14px}
 
 .steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;gap:10px}
@@ -251,7 +252,7 @@ footer p{max-width:64ch;margin:0 auto 12px}
     </section>
 
     <section>
-      <h2>It starts with</h2>
+      <h2>Supported consoles</h2>
       <div class="tools">
         <div class="tool tool--md">
           <h3>MEGA-RAW</h3>
@@ -264,6 +265,10 @@ footer p{max-width:64ch;margin:0 auto 12px}
         <div class="tool tool--snes">
           <h3>RAW-SNES</h3>
           <p>Super Nintendo with an FXPak Pro</p>
+        </div>
+        <div class="tool tool--sat">
+          <h3>RAW-TURN</h3>
+          <p>Sega Saturn with a SAROO running the RAW-TURN firmware</p>
         </div>
       </div>
       <p class="more">More tools follow as updates through the setup program.</p>
@@ -331,8 +336,8 @@ footer p{max-width:64ch;margin:0 auto 12px}
       </div>
       <div>
         <h3>Your tools stay</h3>
-        <p>MEGA-RAW, DREAM-RAW and RAW-SNES stay available for the PC. MULTI-RAW ESP is the
-        wireless alternative.</p>
+        <p>MEGA-RAW, DREAM-RAW, RAW-SNES and RAW-TURN stay available for the PC. MULTI-RAW
+        ESP is the wireless alternative.</p>
       </div>
     </div>
 
@@ -340,8 +345,8 @@ footer p{max-width:64ch;margin:0 auto 12px}
 </main>
 <footer>
   <div class="wrap">
-    <p>MULTI-RAW ESP is free to use. The source of the firmware is public to read and audit,
-    but it is not open source &mdash; see the
+    <p>MULTI-RAW ESP costs nothing. The source of the firmware is public only so you can check
+    that it contains no malware &mdash; see the
     <a href="https://github.com/liquid-wq/multi-raw-esp/blob/main/LICENSE">license</a>.</p>
     <p>Bugs: <a href="https://github.com/liquid-wq/multi-raw-esp/issues">GitHub Issues</a></p>
     <p><a href="https://github.com/liquid-wq">Liqui</a></p>

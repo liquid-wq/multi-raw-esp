@@ -12,7 +12,7 @@
 //
 // Little Endian. summe8 = Summe aller vorherigen Bytes, summe16 = Summe der
 // Datenbytes. Adressen sind RetroAchievements-Adressen (0x000000-0xFFFFFF).
-// Ohne Plattform-Bezug, vom Selbsttest abgedeckt.
+// Ohne Plattform-Bezug.
 #pragma once
 
 #include <cstdint>
@@ -22,7 +22,7 @@
 
 namespace core {
 
-constexpr size_t kMaxBereiche = 255;    // Grenzen des Hooks (n ist ein Byte; vorher 64)
+constexpr size_t kMaxBereiche = 255;    // Grenzen des Hooks (n ist ein Byte)
 constexpr size_t kMaxDaten = 2048;
 
 struct Bereich {

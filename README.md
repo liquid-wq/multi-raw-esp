@@ -13,11 +13,12 @@ WiFi and, if you have one, to an OSSC with
 stay off. With the OSSC, popups and your achievement list appear right in your
 TV picture.
 
-It starts with:
+Supported consoles:
 
 - MEGA-RAW – Mega Drive with a Mega EverDrive PRO
 - DREAM-RAW – Dreamcast with a GDEMU and a Coder's Cable
 - RAW-SNES – Super Nintendo with an FXPak Pro
+- RAW-TURN – Sega Saturn with a SAROO
 
 More tools follow as updates through the setup program.
 
@@ -26,6 +27,9 @@ More tools follow as updates through the setup program.
 - An ESP32-S3-DevKitC-1 N16R8 board (16 MB flash, 8 MB PSRAM)
 - Windows for the setup, a WiFi network and a free RetroAchievements account
 - For popups and the achievement list: an OSSC with RAW-BEAM
+- For the Saturn: a SAROO with the RAW-TURN firmware and its USB-to-serial
+  adapter. The [RAW-TURN](https://github.com/liquid-wq/raw-turn) program for the
+  PC installs that firmware once and shows how to connect the adapter.
 
 ## Getting started
 
@@ -54,11 +58,13 @@ That is the only place I track them.
 
 ## License
 
-MULTI-RAW ESP is free to use. The source of the firmware is public to read and
-audit, but it is not open source — see [LICENSE](LICENSE). Third-party
+MULTI-RAW ESP costs nothing. The source of the firmware is public only so you
+can check that it contains no malware — see [LICENSE](LICENSE). Third-party
 components are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
-The tools also exist for the PC: [MEGA-RAW](https://github.com/liquid-wq/mega-raw),
+MULTI-RAW ESP runs without a PC. If you prefer to use a PC, there is a
+separate tool for each console:
+[MEGA-RAW](https://github.com/liquid-wq/mega-raw),
 [DREAM-RAW](https://github.com/liquid-wq/dream-raw),
 [RAW-SNES](https://github.com/liquid-wq/raw-snes),
 [RAW-NES](https://github.com/liquid-wq/raw-nes) and

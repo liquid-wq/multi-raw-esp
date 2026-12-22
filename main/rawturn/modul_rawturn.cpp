@@ -124,6 +124,13 @@ public:
 
     bool Laeuft() const override { return laeuft_; }
 
+    bool Uebernimmt(const basis::NeuesGeraet& g) override {
+        if (!wartet_wieder_ || g.vid != geraet_.vid || g.pid != geraet_.pid) return false;
+        wieder_ = g;
+        wieder_da_ = true;
+        return true;
+    }
+
 private:
     // --- Aufgabe Leitung ----------------------------------------------------
 
@@ -164,7 +171,10 @@ private:
 
         while (true) {
             const int n = leitung_.Lesen(puffer, sizeof(puffer), 20);
-            if (n < 0) break;
+            if (n < 0) {
+                if (WiederVerbinden()) continue;
+                break;
+            }
             if (n > 0) {
                 std::vector<core::Frame> frames = parser_.Fuettern(puffer, (size_t)n);
                 if (!parser_.klartext.empty()) {
@@ -180,6 +190,7 @@ private:
             LedSetzen();
 
             const uint32_t jetzt = JetztMs();
+            MessungMelden(jetzt);
             // Uhrzeit an das Geraet, alle zehn Sekunden. Die Saturn nimmt sie
             // fuer Datum und Uhrzeit eines Speicherstands.
             if (uhr_zuletzt == 0 || jetzt - uhr_zuletzt >= 10000) {
@@ -205,7 +216,44 @@ private:
         laeuft_ = false;
     }
 
+    // Kurzer Abriss, etwa durch einen Wackler am Kabel: Der Wandler meldet sich
+    // nach Bruchteilen einer Sekunde neu. Spiel und Freischaltstand bleiben,
+    // nur die Uebertragung beginnt neu.
+    bool WiederVerbinden() {
+        const uint32_t t0 = JetztMs();
+        wieder_da_ = false;
+        wartet_wieder_ = true;
+        leitung_.Schliessen();
+        while (!wieder_da_ && JetztMs() - t0 < 4000) vTaskDelay(pdMS_TO_TICKS(20));
+        wartet_wieder_ = false;
+        if (!wieder_da_) return false;
+        geraet_ = wieder_;
+        std::string fehler;
+        if (!leitung_.Oeffnen(geraet_.vid, geraet_.pid, geraet_.adresse, kBaud, &fehler)) {
+            ESP_LOGW(TAG, "Wiederverbinden ging nicht: %s", fehler.c_str());
+            return false;
+        }
+        const auto gut = parser_.frames_ok;
+        const auto kaputt = parser_.frames_crc_fehler;
+        parser_ = core::FrameParser();
+        parser_.frames_ok = gut;
+        parser_.frames_crc_fehler = kaputt;
+        kopf_.Zuruecksetzen();
+        sammler_.clear();
+        sammel_bekannt_ = false;
+        prot_offen_.clear();
+        prot_luecke_ = true;
+        hook_sendet_ = false;
+        klartext_zeile_.clear();
+        klartext_rest_ = false;
+        ++abrisse_;
+        ESP_LOGW(TAG, "Verbindung war kurz weg, nach %lu ms wieder da (Abriss %d). Das Spiel laeuft weiter.",
+                 (unsigned long)(JetztMs() - t0), abrisse_);
+        return true;
+    }
+
     void ZustandZuruecksetzen() {
+        abrisse_ = 0;
         parser_ = core::FrameParser();
         kopf_.Zuruecksetzen();
         kennung_.clear();
@@ -238,16 +286,22 @@ private:
         prot_zuletzt_ = 0;
         sperr_bilder_ = 0;
         kleiner_folge_ = 0;
+        praesenz_nachgetragen_ = false;
+        TextSetzen("");
     }
 
     void Klartext(const std::string& roh) {
         for (char c : roh) {
             if (c == '\r') continue;
             if (c == '\n') {
-                if (!klartext_zeile_.empty()) ESP_LOGI(TAG, "SAROO: %s", klartext_zeile_.c_str());
+                // Reste zerrissener Rahmen sind kein Text der SAROO.
+                if (!klartext_zeile_.empty() && !klartext_rest_)
+                    ESP_LOGI(TAG, "SAROO: %s", klartext_zeile_.c_str());
                 klartext_zeile_.clear();
+                klartext_rest_ = false;
                 continue;
             }
+            if ((unsigned char)c >= 0x7F) klartext_rest_ = true;
             if ((unsigned char)c < 0x20) continue;
             if (klartext_zeile_.size() < 160) klartext_zeile_ += c;
         }
@@ -275,7 +329,13 @@ private:
                 if (!core::LiesHookAck(f, &auf, &status)) return;
                 if (auf == core::kTypeHookEnd) {
                     hook_sendet_ = false;
-                    if (status == 0) {
+                    if (status == 0 && hook_je_geliefert_) {
+                        // Das Spiel zaehlt schon; nachgetragen wurde nur etwas
+                        // fuer den naechsten Start. Kein Hinweis im Bild.
+                        hook_angenommen_ = true;
+                        ESP_LOGI(TAG, "SAROO hat den ergaenzten Hook-Satz angenommen, wirksam ab dem "
+                                      "naechsten Start dieses Spiels.");
+                    } else if (status == 0) {
                         hook_angenommen_ = true;
                         basis::OsscMeldung("Achievements prepared", "Restart the game once", true);
                         ESP_LOGI(TAG, "SAROO hat den Hook-Satz angenommen. Er ist ab dem "
@@ -458,6 +518,7 @@ private:
 
     void ProtSaetze(bool luecke, const std::vector<core::ProtSatz>& saetze) {
         if (luecke) {
+            ++mess_luecken_;
             prot_luecke_ = true;
             prot_offen_.clear();
         }
@@ -541,8 +602,14 @@ private:
     void BildAuswerten() {
         if (!laufzeit_ || !spiel_geladen_) return;
         s_aktiv = this;
+        const int64_t t0 = esp_timer_get_time();
         rc_runtime_do_frame(laufzeit_, &RawTurn::Ereignis, &RawTurn::Lesen, this, nullptr);
+        const uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
         s_aktiv = nullptr;
+        ++mess_bilder_;
+        mess_summe_us_ += us;
+        if (us > mess_max_us_) mess_max_us_ = us;
+        PraesenzPflegen();
         if (ausgeloest_.empty()) return;
         std::vector<uint32_t> ids;
         ids.swap(ausgeloest_);
@@ -550,6 +617,63 @@ private:
             rc_runtime_deactivate_achievement(laufzeit_, id);
             Freischalten(id);
         }
+    }
+
+    // Fehlen dem Satz auf der Karte Adressen des Rich-Presence-Skripts?
+    bool PraesenzFehlt() const {
+        if (praesenz_worte_.empty() || letzte_.empty()) return false;
+        for (uint32_t w : praesenz_worte_) {
+            bool da = false;
+            for (const core::WatchEntry& e : letzte_) da = da || e.addr == w;
+            if (!da) return true;
+        }
+        return false;
+    }
+
+    // Text fuer das RA-Profil, hoechstens einmal je Sekunde. Erst wenn jede
+    // Adresse einen Wert hat; mit Nullen gerechnet stimmte er nicht.
+    void PraesenzPflegen() {
+        if (praesenz_worte_.empty() || JetztMs() - praesenz_zeit_ < 1000) return;
+        praesenz_zeit_ = JetztMs();
+        for (uint32_t w : praesenz_worte_) {
+            uint32_t ra = 0;
+            if (!NachRaAdresse(w, &ra) || !schatten_.count(ra)) return;
+        }
+        static char t[256];
+        t[0] = 0;
+        rc_runtime_get_richpresence(laufzeit_, t, sizeof(t), &RawTurn::Lesen, this, nullptr);
+        TextSetzen(t);
+    }
+
+    void TextSetzen(const std::string& t) {
+        if (!sperre_) return;
+        xSemaphoreTake(sperre_, portMAX_DELAY);
+        ping_text_ = t;
+        xSemaphoreGive(sperre_);
+    }
+
+    std::string TextLesen() {
+        xSemaphoreTake(sperre_, portMAX_DELAY);
+        const std::string t = ping_text_;
+        xSemaphoreGive(sperre_);
+        return t;
+    }
+
+    // Alle 30 s eine Zeile: Kommt die Auswertung mit 60 Bildern je Sekunde mit?
+    void MessungMelden(uint32_t jetzt) {
+        if (jetzt - mess_zeit_ < 30000) return;
+        mess_zeit_ = jetzt;
+        ESP_LOGI(TAG, "Empfang: %lu Rahmen gut, %lu kaputt, %lu Bytes verworfen.",
+                 (unsigned long)parser_.frames_ok, (unsigned long)parser_.frames_crc_fehler,
+                 (unsigned long)leitung_.Verloren());
+        if (mess_bilder_ > 0)
+            ESP_LOGI(TAG, "Auswertung: %lu Bilder, Rechnen %lu us im Mittel, %lu us hoechstens, "
+                          "%lu Luecken, %lu Pruefsummenfehler.",
+                     (unsigned long)mess_bilder_, (unsigned long)(mess_summe_us_ / mess_bilder_),
+                     (unsigned long)mess_max_us_, (unsigned long)mess_luecken_,
+                     (unsigned long)parser_.frames_crc_fehler);
+        mess_bilder_ = mess_max_us_ = mess_luecken_ = 0;
+        mess_summe_us_ = 0;
     }
 
     void Freischalten(uint32_t id) {
@@ -578,6 +702,7 @@ private:
         laufzeit_ = nullptr;
         schatten_.clear();
         ausgeloest_.clear();
+        praesenz_worte_.clear();
     }
 
     void LaufzeitAufbauen() {
@@ -594,6 +719,17 @@ private:
             else
                 ++abgelehnt;
         }
+        praesenz_worte_ = core::PraesenzAdressen(spiel_.praesenz);
+        if (!praesenz_worte_.empty() &&
+            rc_runtime_activate_richpresence(laufzeit_, spiel_.praesenz.c_str(), nullptr, 0) != RC_OK)
+            praesenz_worte_.clear();
+        // Passen die Adressen nicht mehr in den Satz, gibt es keinen Text.
+        if (!praesenz_worte_.empty() &&
+            !core::HookFuerSpiel(kennung_, spiel_.titel, spiel_.hash, spiel_.id, spiel_.achievements,
+                                 CONFIG_RA_HARDCORE, spiel_.praesenz).praesenz)
+            praesenz_worte_.clear();
+        ESP_LOGI(TAG, "Rich Presence: %d Adressen%s.", (int)praesenz_worte_.size(),
+                 praesenz_worte_.empty() ? ", kein Text" : "");
         ESP_LOGI(TAG, "%s: %d Achievements, %d schon freigeschaltet, %d werden beobachtet.",
                  spiel_.titel.c_str(), (int)spiel_.achievements.size(), frei, aktiv);
         if (abgelehnt > 0)
@@ -630,7 +766,11 @@ private:
         const bool hook_fehlt = !hook_je_geliefert_;
         const bool sperre_falsch = hook_je_geliefert_ && status_da_ &&
                                    SaturnMeldetSperre() != sperre_soll;
-        if (!hook_fehlt && !sperre_falsch) { hook_wartet_seit_ = 0; return; }
+        // Satz aus einer aelteren Fassung ohne die Rich-Presence-Adressen:
+        // einmal je Spiel ergaenzen.
+        const bool text_fehlt = !hook_fehlt && !sperre_falsch && !praesenz_nachgetragen_ &&
+                                PraesenzFehlt();
+        if (!hook_fehlt && !sperre_falsch && !text_fehlt) { hook_wartet_seit_ = 0; return; }
         if (hook_fehlt && hook_angenommen_) return;     // wartet auf den Neustart
         if (sperre_falsch && hook_angenommen_ && gesendete_sperre_ == sperre_soll) return;
 
@@ -642,7 +782,7 @@ private:
 
         const core::SetupErgebnis e = core::HookFuerSpiel(kennung_, spiel_.titel, spiel_.hash,
                                                           spiel_.id, spiel_.achievements,
-                                                          sperre_soll);
+                                                          sperre_soll, spiel_.praesenz);
         if (!e.installierbar) {
             ESP_LOGW(TAG, "Hook nicht erzeugbar: %s %s", e.status.c_str(), e.hinweis.c_str());
             return;
@@ -661,6 +801,7 @@ private:
             }
         hook_sendet_ = true;
         hook_angenommen_ = false;
+        if (text_fehlt) praesenz_nachgetragen_ = true;
         gesendete_sperre_ = sperre_soll;
         ESP_LOGI(TAG, "Hook fuer %s an die SAROO: %d Watch-Adressen, %d Zeilen, %d Bytes.",
                  e.name.c_str(), e.watch, (int)e.zeilen.size(), (int)inhalt.size());
@@ -756,7 +897,9 @@ private:
             // Lebenszeichen an RetroAchievements, solange ein Spiel laeuft.
             if (ping_spiel != 0 && jetzt - ping_zuletzt >= 120000) {
                 ping_zuletzt = jetzt;
-                client.Ping(ping_spiel, ping_hash, CONFIG_RA_HARDCORE);
+                const std::string text = TextLesen();
+                const bool ok = client.Ping(ping_spiel, ping_hash, CONFIG_RA_HARDCORE, text);
+                ESP_LOGI(TAG, "Lebenszeichen an RA %s: \"%s\"", ok ? "ok" : "fehlgeschlagen", text.c_str());
             }
         }
         xSemaphoreGive(netz_fertig_);
@@ -814,6 +957,10 @@ private:
     Anmeldung anmeldung_;
     basis::Leitung leitung_;
     volatile bool laeuft_ = false;
+    volatile bool wartet_wieder_ = false;
+    volatile bool wieder_da_ = false;
+    basis::NeuesGeraet wieder_ = {};
+    int abrisse_ = 0;
     volatile bool netz_ende_ = false;
 
     QueueHandle_t netz_auftraege_ = nullptr;
@@ -833,6 +980,7 @@ private:
     // Ab hier nur die Leitungs-Aufgabe.
     core::FrameParser parser_;
     std::string klartext_zeile_;
+    bool klartext_rest_ = false;
     core::DiscKopfSammler kopf_;
     std::string kennung_, titel_, md5_, geladen_fuer_md5_;
     uint32_t spiel_erkannt_ms_ = 0;
@@ -842,6 +990,12 @@ private:
     rc_runtime_t* laufzeit_ = nullptr;
     std::map<uint32_t, uint8_t> schatten_;     // RA-Adresse -> Byte
     std::vector<uint32_t> ausgeloest_;
+    std::vector<uint32_t> praesenz_worte_;
+    uint32_t praesenz_zeit_ = 0;
+    bool praesenz_nachgetragen_ = false;
+    std::string ping_text_;                    // unter sperre_
+    uint32_t mess_zeit_ = 0, mess_bilder_ = 0, mess_max_us_ = 0, mess_luecken_ = 0;
+    uint64_t mess_summe_us_ = 0;
 
     std::vector<core::WatchEntry> sammler_;
     uint32_t sammel_zaehler_ = 0;

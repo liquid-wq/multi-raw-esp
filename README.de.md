@@ -13,11 +13,12 @@ RetroAchievements und, falls vorhanden, mit einem OSSC mit
 aus bleiben. Mit dem OSSC erscheinen Popups und deine Achievement-Liste direkt
 im Fernsehbild.
 
-Zum Start gibt es:
+Unterstützte Konsolen:
 
 - MEGA-RAW – Mega Drive mit einem Mega EverDrive PRO
 - DREAM-RAW – Dreamcast mit einem GDEMU und einem Coder's Cable
 - RAW-SNES – Super Nintendo mit einem FXPak Pro
+- RAW-TURN – Sega Saturn mit einer SAROO
 
 Weitere Tools folgen als Updates über das Einrichtungsprogramm.
 
@@ -27,6 +28,10 @@ Weitere Tools folgen als Updates über das Einrichtungsprogramm.
 - Windows für die Einrichtung, ein WLAN und ein kostenloses
   RetroAchievements-Konto
 - Für Popups und die Achievement-Liste: ein OSSC mit RAW-BEAM
+- Für den Saturn: eine SAROO mit der RAW-TURN-Firmware und ihrem
+  USB-Seriell-Adapter. Das PC-Programm
+  [RAW-TURN](https://github.com/liquid-wq/raw-turn) spielt diese Firmware einmalig
+  auf und zeigt, wie der Adapter angeschlossen wird.
 
 ## Los geht's
 
@@ -54,11 +59,13 @@ Fernseher gezeigt hat. Nur dort verfolge ich sie.
 
 ## Lizenz
 
-MULTI-RAW ESP ist kostenlos. Der Quelltext der Firmware ist zum Lesen und
-Prüfen öffentlich, aber nicht Open Source – siehe [LICENSE](LICENSE). Fremde
-Bestandteile stehen in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+MULTI-RAW ESP ist kostenlos. Der Quelltext der Firmware ist nur öffentlich,
+damit jeder prüfen kann, dass er keine Schadsoftware enthält – siehe
+[LICENSE](LICENSE). Fremde Bestandteile stehen in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
-Die Tools gibt es auch für den PC: [MEGA-RAW](https://github.com/liquid-wq/mega-raw),
+MULTI-RAW ESP läuft ohne PC. Wer lieber einen PC benutzt, findet für jede
+Konsole ein eigenes Tool:
+[MEGA-RAW](https://github.com/liquid-wq/mega-raw),
 [DREAM-RAW](https://github.com/liquid-wq/dream-raw),
 [RAW-SNES](https://github.com/liquid-wq/raw-snes),
 [RAW-NES](https://github.com/liquid-wq/raw-nes) und

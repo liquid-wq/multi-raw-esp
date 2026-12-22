@@ -11,9 +11,7 @@ namespace {
 
 const char *TAG = "ROMID";
 
-// Jeder Zugriff auf den Menuepuffer in Stuecken dieser Groesse. Siehe
-// Kommentar im Header: ueber USB ist ein 8192-Byte-Transfer ungetestet,
-// ueber die serielle Schnittstelle der PC-Fassung war er unkritisch.
+// Jeder Zugriff auf den Menuepuffer laeuft in Stuecken dieser Groesse.
 constexpr uint32_t kStueck = 1024;
 
 std::vector<uint8_t> readChunked(EdUsb& ed, uint32_t addr, uint32_t len) {
@@ -87,8 +85,7 @@ std::vector<uint8_t> readHeaderSafe(EdUsb& ed, uint32_t base) {
 
     std::vector<uint8_t> keep = readChunked(ed, base + kBufOffset, n);
     if (keep.size() != n) {
-        // Original: "if (keep.size() == n) ed.memwr(...)" - dort wuerde
-        // jetzt still weitergelesen und der Menuecode bliebe zerstoert.
+        // Ohne vollstaendige Sicherung wird der Menuecode nicht angefasst.
         ESP_LOGE(TAG, "Menuepuffer nicht sicherbar (%u statt %u Byte) - Erkennung "
                       "abgebrochen, es wird nichts angefasst.",
                  (unsigned)keep.size(), (unsigned)n);
@@ -131,9 +128,7 @@ uint32_t romSizeProbe(EdUsb& ed, uint32_t base, uint32_t hdrSize) {
     uint32_t size = hdrSize;
 
     // Hoechstens EINE Verdopplung und nur innerhalb der 4 MB, die der 68000
-    // adressieren kann. Begruendung steht im Original: Zero Wing (Europe)
-    // meldet 512 KB bei 1 MB; Lion King lief ohne diese Grenzen
-    // faelschlich von 3 MB auf 6 MB hoch.
+    // adressieren kann. Zero Wing (Europe) meldet 512 KB bei 1 MB.
     if (size * 2 <= 0x400000) {
         std::vector<uint8_t> blk = readBlockVerified(ed, size, base, st);
         if (blk.size() == n) {

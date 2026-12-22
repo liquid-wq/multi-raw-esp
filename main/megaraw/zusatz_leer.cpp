@@ -1,4 +1,4 @@
-// Platzhalter: ohne die Erweiterung bleibt das Kopierprogramm unveraendert.
+// Ohne Erweiterung bleibt das Kopierprogramm unveraendert.
 #include "zusatz.h"
 
 #include "hook_copy.h"

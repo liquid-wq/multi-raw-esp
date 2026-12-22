@@ -1,6 +1,6 @@
 // Einrichtung ueber die serielle Konsole (USB-Kabel am PC).
 //
-// Gegenstueck: das Einrichtungswerkzeug (pc-einrichtung). Eine Zeile je
+// Gegenstueck: das Einrichtungswerkzeug. Eine Zeile je
 // Befehl; Antworten beginnen mit "MR ", damit das Werkzeug sie aus den
 // Protokollzeilen des Boards heraussucht. Binaeres als Hex.
 //

@@ -2,10 +2,6 @@
 // Semantik: AddSource/SubSource, AndNext/OrNext, ResetNextIf, PauseIf,
 // ResetIf, Trigger, Measured, Hit-Counts, Alt-Gruppen, Delta/Prior/BCD,
 // Multiplikator/Bitmaske, Bit-Groessen).
-//
-// 1:1-Portierung, keine Vereinfachung -- diese Engine entscheidet, ob ein
-// Achievement triggert, Fehler hier sind nicht tolerierbar. Gegen die
-// tatsaechliche Python-Ausfuehrung cross-verifiziert (siehe tests/).
 #pragma once
 
 #include <cstdint>

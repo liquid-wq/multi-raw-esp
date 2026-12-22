@@ -5,10 +5,10 @@
 // Zusatz fuer das Board: Die ROM-Datei wird beim Lesen gleich gehasht, statt
 // sie ganz im Speicher zu halten.
 //
-// Harte Regel: nie einen
-// Befehl senden, solange die Antwort auf den vorigen aussteht. Kommen Daten,
-// waehrend das Modul beschaeftigt ist, holt seine Firmware das USB-Paket nie
-// mehr ab, und der Empfang bleibt bis zum Ausschalten der Konsole verstopft.
+// Regel: nie einen Befehl senden, solange die Antwort auf den vorigen
+// aussteht. Kommen Daten, waehrend das Modul beschaeftigt ist, holt seine
+// Firmware das USB-Paket nie mehr ab, und der Empfang bleibt bis zum
+// Ausschalten der Konsole verstopft.
 #pragma once
 
 #include <cstdint>

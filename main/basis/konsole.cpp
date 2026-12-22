@@ -126,8 +126,7 @@ void Einrichten(const std::vector<std::string>& t) {
         Antwort("FEHLER Format");
         return;
     }
-    // Leere Felder behalten den gespeicherten Wert (nur
-    // aendern, was sich geaendert hat, z. B. nach neuem RA-Passwort):
+    // Leere Felder behalten den gespeicherten Wert:
     //   WLAN-Name leer             -> gespeichertes WLAN samt Passwort bleibt
     //   gleicher Name, Passwort leer -> gespeichertes WLAN-Passwort bleibt
     //   RA-Benutzer leer           -> gespeicherter Benutzer bleibt

@@ -1,11 +1,10 @@
-# Without basis/ossc.cpp the empty variant is built (no display on the OSSC).
+# Anzeige ueber das OSSC.
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/basis/ossc.cpp")
     set(MR_OSSC "basis/ossc.cpp")
 else()
     set(MR_OSSC "basis/ossc_leer.cpp")
 endif()
-# Optional extension of the copy program: pass its source file as MR_ZUSATZ_DATEI.
-# Without it megaraw/zusatz_leer.cpp is built (the copy program stays unchanged).
+# Erweiterung des Kopierprogramms, ohne Angabe leer.
 if(DEFINED MR_ZUSATZ_DATEI)
     set(MR_ZUSATZ "${MR_ZUSATZ_DATEI}")
 else()
@@ -63,12 +62,11 @@ idf_component_register(
 # Build-Kennung: hochgezaehlte Nummer (bei jeder Aenderung erhoehen) und ein
 # Fingerabdruck ueber alle Quelldateien. Im Zweifel gilt der Fingerabdruck.
 # Erscheint als erste Zeile beim Start und im Einrichtungswerkzeug.
-set(MR_BUILD 77)
+set(MR_BUILD 83)
 # Enthaltene Werkzeuge (Bits wie basis/zugang.h: MEGA 1, DREAM 2, TURN 4, SNES 8,
-# NES 16). Entwicklung: alle (0x1F). Veroeffentlichung: nur freigegebene, bei
-# 1.0.1 also 0x1B (Mega Drive, Dreamcast, SNES, NES).
+# NES 16). Voreinstellung: alle.
 if(NOT DEFINED MR_MODULE_ENTHALTEN)
-    set(MR_MODULE_ENTHALTEN 0x1B)
+    set(MR_MODULE_ENTHALTEN 0x1F)
 endif()
 file(GLOB_RECURSE MR_QUELLEN CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_LIST_DIR}/*.cpp" "${CMAKE_CURRENT_LIST_DIR}/*.h")

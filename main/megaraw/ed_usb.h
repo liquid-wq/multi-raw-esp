@@ -13,8 +13,8 @@
 // Der CDC-Treiber oeffnet das Geraet als serielle Leitung.
 //
 // Rahmen: 2B D4 <Code> <Code XOR FF>, danach Adresse und Laenge je 4 Byte.
-// Mega EverDrive: big-endian. EverDrive N8 PRO: little-endian (RAW-NES
-// ed_protocol.h, aus krikzz/edlink DEV_EDN8/DeviceIO.cs).
+// Mega EverDrive: big-endian. EverDrive N8 PRO: little-endian (siehe
+// krikzz/edlink, DEV_EDN8/DeviceIO.cs).
 
 class EdUsbError : public std::runtime_error {
 public:

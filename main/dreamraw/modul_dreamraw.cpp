@@ -1,13 +1,11 @@
 // DREAM-RAW auf dem Geraet: Coder's Cable (CP2102N) am USB-Host-Anschluss,
 // an der Dreamcast der Hook aus DC-RAW.
 //
-// Ablauf nachgebaut nach der Sitzung des PC-Werkzeugs
-// (ra_dreamcast\pc-tool\src\core\sitzung.cpp): Spielkennung (DCRH) mit bis zu
-// 15 Hash-Varianten, rc_client laedt das Spiel, Datenpakete der festen
-// Adressliste der SD-Karte (Listen-ID 0xFE) fuellen den Wertestand, je Paket
-// ein rc_client_do_frame. Die Adressliste wird wie beim Einrichten der Karte
-// gebildet (core::AdresslisteAusSpiel in adressliste.cpp), sonst passen die
-// Paketlaengen nicht.
+// Ablauf wie am PC: Spielkennung (DCRH) mit bis zu 15 Hash-Varianten,
+// rc_client laedt das Spiel, Datenpakete der festen Adressliste der SD-Karte
+// (Listen-ID 0xFE) fuellen den Wertestand, je Paket ein rc_client_do_frame.
+// Die Adressliste wird wie beim Einrichten der Karte gebildet, sonst passen
+// die Paketlaengen nicht.
 //
 // Am selben Wandler (10C4:EA60) kann auch die SAROO haengen. Welches Geraet
 // es ist, zeigt der Datenverkehr (WandlerZuordnen).
@@ -48,7 +46,7 @@ constexpr uint32_t kRamGroesse = 0x1000000;    // RA-Adressraum der Dreamcast
 
 uint32_t JetztMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-// ---- Zwischenspeicher im NVS (wie hash_cache.txt und adresslisten\ am PC) --
+// ---- Zwischenspeicher im NVS -----------------------------------------------
 // Je Spielkennung die passende Variante, je Spiel die Adressliste. Damit
 // entfallen beim naechsten Start die erfolglosen Abfragen und der zweite
 // Download der Spieldaten.
@@ -294,7 +292,7 @@ private:
         d->naechster_versuch_ = JetztMs() + warten;
     }
 
-    // ---- Adressliste wie core::AdresslisteAusSpiel ----------------------
+    // ---- Adressliste -----------------------------------------------------
     static uint32_t RC_CCONV ListeLesen(uint32_t adresse, uint32_t anzahl, void* ud) {
         auto* menge = static_cast<std::set<uint32_t>*>(ud);
         for (uint32_t i = 0; i < anzahl; ++i)

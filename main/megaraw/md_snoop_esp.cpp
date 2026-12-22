@@ -68,7 +68,7 @@ uint8_t MdSnoop::cpyStatus() {
 }
 
 void MdSnoop::cpyUpload(const std::vector<uint8_t>& programm) {
-    // In Stuecken wie md_romread_esp: grosse USB-Transfers sind hier ungeprueft
+    // In Stuecken wie md_romread_esp.
     for (size_t pos = 0; pos < programm.size(); pos += 1024) {
         const size_t n = std::min<size_t>(1024, programm.size() - pos);
         ed_.memwr(base_ + kCpyOffset + (uint32_t)pos,

@@ -1,8 +1,7 @@
 // Erweiterungen des Kopierprogramms und ihre Steuerung am PC.
 //
-// Die Umsetzung liegt in einer eigenen Datei (MR_ZUSATZ_DATEI). Ohne sie wird
-// zusatz_leer.cpp gebaut: das Kopierprogramm bleibt dann unveraendert und die
-// Steuerung tut nichts.
+// zusatz_leer.cpp laesst das Kopierprogramm unveraendert, die Steuerung tut
+// dann nichts.
 #pragma once
 
 #include <cstdint>

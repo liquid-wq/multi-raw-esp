@@ -505,9 +505,7 @@ AchievementRuntime::ProgressInfo AchievementRuntime::progress() const {
     const ConditionGroup& core = groups_[0];
 
     // Nur eine 'M'-Bedingung (Measured) mit Ziel > 1 -- wie bei
-    // RetroAchievements. Kein Ersatz ueber "das hoechste Trefferziel": eine
-    // erfuellte Nebenbedingung (z. B. 20 Bilder im Bonusspiel) stand dann
-    // als 20/20 da, obwohl die eigentliche Bedingung fehlte.
+    // RetroAchievements.
     for (const auto& c : core) {
         if (c.flag == 'M' && c.target > 1) {
             info.current = std::min(c.hits, c.target);
@@ -580,8 +578,8 @@ LeaderboardRuntime::Event LeaderboardRuntime::update(const RamMap& ram, const Ra
 
     if (submitRt_->update(ram, prev)) {
         if (valueUnsupported_) {
-            // Trigger hat ausgeloest, aber der Wert kann nicht sicher
-            // berechnet werden -- lieber nichts einreichen als raten.
+            // Trigger hat ausgeloest, aber der Wert ist nicht sicher
+            // berechenbar: nichts einreichen.
             submitted_ = true;
             return Event::None;
         }

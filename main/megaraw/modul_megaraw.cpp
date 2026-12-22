@@ -88,8 +88,7 @@ private:
 
     // Erkennung ueber die Datei auf der SD-Karte (wie MEGA-RAW am PC): Pfad der
     // gestarteten ROM vom EverDrive, Datei ueber USB lesen, MD5 hier rechnen.
-    // Greift nicht in den laufenden Spielbus ein; der Hash im Mapper lieferte
-    // auf dem PRO bei groesseren Spielen wechselnde Ergebnisse.
+    // Greift nicht in den laufenden Spielbus ein.
     std::string SdMd5(EdUsb& ed, uint32_t* groesse, std::string* grund) {
         try {
             std::string pfad;
@@ -211,7 +210,7 @@ private:
             if (!mdrom::romGroessen(ed, mdsnoop::kAddrSnoop, header, groesser)) return false;
         }
 
-        // Netzfehler sind kein "unbekannt": mehrfach versuchen und ehrlich melden.
+        // Netzfehler sind kein "unbekannt": mehrfach versuchen und melden.
         std::optional<long long> gid;
         std::string netzfehler;
         auto hash = [&](uint32_t size) {

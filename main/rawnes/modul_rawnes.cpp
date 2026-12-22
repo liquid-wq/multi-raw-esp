@@ -546,7 +546,7 @@ private:
         std::vector<Stueck> plan = Leseplan(alle);
         ESP_LOGI(TAG, "%d Adressen, %d Abfrage(n) je Durchgang.", (int)alle.size(), (int)plan.size());
 
-        std::deque<rawsnes::RamMap> warte;   // Abfragefilter wie core/Plausibel
+        std::deque<rawsnes::RamMap> warte;   // Abfragefilter
         rawsnes::RamMap prev;
         bool prevDa = false;
         std::set<uint32_t> bestaetigt;

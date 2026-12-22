@@ -8,10 +8,7 @@
 
 #include "ed_usb.h"
 
-// ESP32-Portierung von md_snoop.h (Original: cpp_fpga\md_snoop.h, Qt-Fassung).
-// Logik unveraendert 1:1 uebernommen -- einzige Aenderungen: QByteArray ->
-// std::vector<uint8_t>, EdSerial -> EdUsb (siehe ed_usb.h), QString-Format
-// in einer Fehlermeldung -> snprintf.
+// Wertespiegel des Mappers lesen und einrichten, Ablauf wie MEGA-RAW am PC.
 
 using Bytes = std::vector<uint8_t>;
 namespace mdsnoop {

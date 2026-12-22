@@ -3,11 +3,9 @@
 #include <map>
 #include "ra_client.h"
 
-// ESP-IDF-Ersatz fuer ra_network.h (Qt-Fassung). Gleiche Aufgabe: baut die
-// RA-Request-URL und liefert eine RequestFn, die einen echten HTTP-GET via
-// esp_http_client macht. Verhalten bewusst 1:1 an der Qt-Fassung
-// (ra_network.cpp) ausgerichtet: gleicher Host, gleicher User-Agent,
-// gleiches Timeout (12s), gleiche 429/Retry-After-Behandlung.
+// Baut die RA-Request-URL und liefert eine RequestFn, die einen HTTP-GET
+// ueber esp_http_client macht. Host, User-Agent und Behandlung von
+// 429/Retry-After wie MEGA-RAW am PC.
 
 constexpr const char* RA_HOST = "retroachievements.org";
 constexpr const char* RA_USER_AGENT = "MegaDriveRA/2.0";

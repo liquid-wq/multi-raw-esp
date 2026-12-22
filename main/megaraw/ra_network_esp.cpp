@@ -14,7 +14,7 @@ namespace {
 
 const char *TAG = "RA-NET";
 
-// Wie quote_plus() in ra_network.cpp (Qt-Fassung): alnum/_.-~ unveraendert,
+// Wie quote_plus(): alnum/_.-~ unveraendert,
 // Leerzeichen -> '+', alles andere -> %XX (Grossbuchstaben-Hex).
 std::string quote_plus(const std::string& s) {
     std::string out;
@@ -49,9 +49,7 @@ esp_err_t http_event_handler(esp_http_client_event_t *evt) {
         break;
     case HTTP_EVENT_ON_DATA:
         // esp_http_client_perform() liefert hier bereits entschachtelte
-        // Nutzdaten, unabhaengig davon ob die Antwort chunked war -- die
-        // vorherige is_chunked_response()-Abfrage hat genau diese Faelle
-        // (grosse Antworten wie ra_patch) faelschlich verworfen.
+        // Nutzdaten, unabhaengig davon ob die Antwort chunked war.
         if (ctx) {
             ctx->body.append(static_cast<const char *>(evt->data), evt->data_len);
             ++ctx->datenPakete;
@@ -95,7 +93,7 @@ RequestFn make_esp_request_fn() {
         config.url = url.c_str();
         config.event_handler = http_event_handler;
         config.user_data = &ctx;
-        // 12 s reichten fuer Anmeldung und GameID, nicht fuer das ganze Set.
+        // Das ganze Set braucht laenger als Anmeldung und GameID.
         config.timeout_ms = 30000;
         config.crt_bundle_attach = esp_crt_bundle_attach;
         config.method = HTTP_METHOD_GET;
@@ -110,9 +108,7 @@ RequestFn make_esp_request_fn() {
         }
         esp_http_client_set_header(client, "User-Agent", RA_USER_AGENT);
 
-        // Welche Anfrage, wie lange, wie viel. Ohne diese Zeile war bei einem
-        // Abbruch von ra_patch nicht zu sehen, ob die Antwort
-        // gross, langsam oder gar nicht kam.
+        // Protokoll: welche Anfrage, wie lange, wie viel.
         std::string art = "?";
         {
             auto it = params.find("r");

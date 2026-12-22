@@ -1,5 +1,6 @@
 #include "core/setup.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -12,6 +13,7 @@ extern "C" {
 #include "rc_runtime.h"
 #include "rc_runtime_types.h"
 #include "rc_consoles.h"
+#include "rc_internal.h"
 }
 
 namespace core {
@@ -34,9 +36,8 @@ namespace {
 //
 // Neun Worte SH-2-Code: kuenstlicher Rahmen, Sprung zum BIOS-Handler fuer
 // V-Blank-OUT, danach zurueck. Die Watch-Werte schreibt die Saturn-Firmware
-// selbst (ra_ingame.c). Im Normalfall (SatzTeil::Vollstaendig) geht dieser
-// Code gar nicht in den Hook-Satz; er bleibt fuer die Stufen zur Fehlersuche
-// und muss zu hook_aktuell in ra_ingame.c passen.
+// selbst. Im Normalfall (SatzTeil::Vollstaendig) geht dieser Code nicht in den
+// Hook-Satz.
 //
 // Die drei letzten Worte sind Literale: Adresse des Nachlaufs (Ladeadresse
 // + 0x10), ungecachte Mailbox-Basis und BIOS-Handler fuer V-Blank-OUT.
@@ -217,14 +218,40 @@ std::vector<uint32_t> WatchAdressen(const std::vector<RaAchievement>& achievemen
     return std::vector<uint32_t>(worte.begin(), worte.end());
 }
 
+std::vector<uint32_t> PraesenzAdressen(const std::string& skript) {
+    std::set<uint32_t> worte;
+    if (skript.empty()) return {};
+    rc_runtime_t rt;
+    rc_runtime_init(&rt);
+    bool ok = rc_runtime_activate_richpresence(&rt, skript.c_str(), nullptr, 0) == RC_OK;
+    if (ok && rt.memrefs) {
+        for (const rc_modified_memref_list_t* l = &rt.memrefs->modified_memrefs; l; l = l->next)
+            for (int i = 0; i < l->count; ++i)
+                if (l->items[i].modifier_type == RC_OPERATOR_INDIRECT_READ) ok = false;
+        for (const rc_memref_list_t* l = &rt.memrefs->memrefs; l; l = l->next)
+            for (int i = 0; i < l->count; ++i) {
+                const int n = BytesJeGroesse(l->items[i].value.size);
+                for (int k = 0; k < n; ++k) {
+                    uint32_t phys = 0;
+                    if (NachPhysisch(l->items[i].address + (uint32_t)k, &phys)) worte.insert(phys & ~3u);
+                }
+            }
+    }
+    rc_runtime_destroy(&rt);
+    if (!ok) return {};
+    return std::vector<uint32_t>(worte.begin(), worte.end());
+}
+
 // Aus einem Achievement-Satz die kompletten M_-Zeilen erzeugen.
-static void ZeilenBauen(const std::vector<RaAchievement>& achievements,
-                        SetupErgebnis* e, bool sperre) {
+static void ZeilenBauenMit(const std::vector<RaAchievement>& achievements,
+                           const std::vector<uint32_t>& dazu, SetupErgebnis* e, bool sperre) {
     int nicht_abbildbar = 0;
     std::vector<uint32_t> watch = WatchAdressen(achievements, &nicht_abbildbar);
 
     e->watch = (int)watch.size();
     e->achievements = (int)achievements.size();
+    for (uint32_t a : dazu)
+        if (std::find(watch.begin(), watch.end(), a) == watch.end()) watch.push_back(a);
 
     // In die Mailbox gehen die Watch-Adressen des Achievement-Sets und, als
     // letzter Eintrag, das Statuswort der Hardcore-Sperre. Die Frage „welches
@@ -324,16 +351,31 @@ static void ZeilenBauen(const std::vector<RaAchievement>& achievements,
     }
 }
 
+static void ZeilenBauen(const std::vector<RaAchievement>& achievements, SetupErgebnis* e,
+                        bool sperre, const std::string& praesenz) {
+    const std::vector<uint32_t> dazu = PraesenzAdressen(praesenz);
+    if (!dazu.empty()) {
+        SetupErgebnis mit = *e;
+        ZeilenBauenMit(achievements, dazu, &mit, sperre);
+        if (mit.installierbar) {
+            mit.praesenz = true;
+            *e = std::move(mit);
+            return;
+        }
+    }
+    ZeilenBauenMit(achievements, {}, e, sperre);
+}
+
 SetupErgebnis HookFuerSpiel(const std::string& kennung, const std::string& name,
                             const std::string& md5, uint32_t gameid,
                             const std::vector<RaAchievement>& achievements,
-                            bool sperre) {
+                            bool sperre, const std::string& praesenz) {
     SetupErgebnis e;
     e.kennung = kennung;
     e.name = name;
     e.md5 = md5;
     e.gameid = gameid;
-    ZeilenBauen(achievements, &e, sperre);
+    ZeilenBauen(achievements, &e, sperre, praesenz);
     return e;
 }
 

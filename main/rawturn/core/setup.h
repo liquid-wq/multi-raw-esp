@@ -15,8 +15,7 @@
 
 namespace core {
 
-// Felder des Saturn-Disc-Kopfes. Layout gegen yaul-org/libyaul geprueft,
-// an echten Abbildern nachgemessen.
+// Felder des Saturn-Disc-Kopfes, Layout nach yaul-org/libyaul.
 struct DiscKopf {
     std::string produktnummer;   // 0x20, 10 Byte
     std::string version;         // 0x2A, 6 Byte
@@ -43,7 +42,13 @@ std::string HashAusKopf(const uint8_t* roh512);
 std::vector<uint32_t> WatchAdressen(const std::vector<RaAchievement>& achievements,
                                     int* nicht_abbildbar);
 
+// Dasselbe fuer das Rich-Presence-Skript. Leer, wenn es keines gibt, wenn es
+// unlesbar ist oder wenn es Zeigern folgt: Deren Ziel kann der Hook nicht
+// beobachten.
+std::vector<uint32_t> PraesenzAdressen(const std::string& skript);
+
 struct SetupErgebnis {
+    bool praesenz = false;     // die Adressen des Rich-Presence-Skripts sind dabei
     std::string kennung;
     std::string name;          // RA-Klarname, sonst Kopf-Titel
     std::string md5;
@@ -63,7 +68,7 @@ struct SetupErgebnis {
 SetupErgebnis HookFuerSpiel(const std::string& kennung, const std::string& name,
                             const std::string& md5, uint32_t gameid,
                             const std::vector<RaAchievement>& achievements,
-                            bool sperre);
+                            bool sperre, const std::string& praesenz = {});
 
 // Inhalt der Hook-Datei, die die Kartusche selbst ablegt. Vor den M_-Zeilen
 // steht "; <Spieltitel>", auf 60 Byte gekuerzt, ohne ein UTF-8-Zeichen zu

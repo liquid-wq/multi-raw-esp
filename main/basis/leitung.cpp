@@ -5,6 +5,8 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/idf_additions.h"
+#include "esp_private/cdc_host_common.h"
+#include "usb/usb_host.h"
 #include "usb/vcp_ch34x.h"
 #include "usb/vcp_cp210x.h"
 #include "usb/vcp_ftdi.h"
@@ -19,7 +21,90 @@ const char* TAG = "LEITUNG";
 constexpr size_t kStromGross = 32 * 1024;
 constexpr size_t kStromKlein = 8 * 1024;
 
+// Der CH340 puffert nur wenige Bytes, bei 1 MBaud reicht das fuer Bruchteile
+// einer Millisekunde. Der USB-Treiber darf deshalb nicht warten: Er meldet
+// sonst jede Statusmeldung des Wandlers auf der Konsole (115200 Baud, rund
+// 9 ms) und holt so lange nichts ab. Vorrang nur, solange der Wandler offen ist.
+void TreiberVorrang(bool an) {
+    static UBaseType_t vorher = 0;
+    TaskHandle_t t = xTaskGetHandle("USB-CDC");
+    esp_log_level_set("cdc_acm", an ? ESP_LOG_ERROR : ESP_LOG_INFO);
+    if (!t) return;
+    if (an && !vorher) {
+        vorher = uxTaskPriorityGet(t);
+        vTaskPrioritySet(t, configMAX_PRIORITIES - 1);
+    } else if (!an && vorher) {
+        vTaskPrioritySet(t, vorher);
+        vorher = 0;
+    }
+}
+
 }  // namespace
+
+// Der CDC-Treiber haelt nur einen Empfangsauftrag bereit. Der CH340 schliesst
+// ihn nach jedem kurzen Paket ab, und bis zum naechsten Auftrag holt niemand
+// etwas ab; bei 1 MBaud laeuft sein Puffer dabei ueber. Mit mehreren Auftraegen
+// startet der USB-Baustein den naechsten ohne Pause. Alle Auftraege desselben
+// Endpunkts werden der Reihe nach fertig und in derselben Aufgabe gemeldet.
+void Leitung::ZusatzRueckruf(usb_transfer_t* t) {
+    Leitung* self = static_cast<Leitung*>(t->context);
+    if (t->status == USB_TRANSFER_STATUS_COMPLETED) {
+        if (t->actual_num_bytes > 0)
+            DatenRueckruf(t->data_buffer, (size_t)t->actual_num_bytes, self);
+        if (!self->zusatz_ende_ && usb_host_transfer_submit(t) == ESP_OK) return;
+    }
+    self->zusatz_offen_ = self->zusatz_offen_ - 1;
+}
+
+void Leitung::ZusatzStarten() {
+    const usb_transfer_t* vorbild = hdl_ ? hdl_->data.in_xfer : nullptr;
+    const int mps = hdl_ ? hdl_->data.in_mps : 0;
+    if (!vorbild || mps <= 0) return;
+    zusatz_ende_ = false;
+    int bereit = 0;
+    for (int i = 0; i < kZusatz; ++i) {
+        usb_transfer_t* t = nullptr;
+        if (usb_host_transfer_alloc(512, 0, &t) != ESP_OK) break;
+        t->callback = &Leitung::ZusatzRueckruf;
+        t->context = this;
+        t->device_handle = vorbild->device_handle;
+        t->bEndpointAddress = vorbild->bEndpointAddress;
+        t->num_bytes = 512 - 512 % mps;
+        zusatz_[i] = t;
+        ++bereit;
+    }
+    // Zaehler vor dem Absenden setzen: Die Rueckrufe laufen auf dem anderen Kern.
+    zusatz_offen_ = bereit;
+    int fehlen = 0;
+    for (int i = 0; i < bereit; ++i)
+        if (usb_host_transfer_submit(zusatz_[i]) != ESP_OK) ++fehlen;
+    if (fehlen) {
+        ESP_LOGW(TAG, "%d Empfangsauftraege nicht gestartet.", fehlen);
+        vTaskSuspendAll();
+        zusatz_offen_ = zusatz_offen_ - fehlen;
+        xTaskResumeAll();
+    }
+}
+
+// Vor dem Schliessen des Treibers: Er gibt den Endpunkt frei, dann darf kein
+// Auftrag mehr offen sein.
+void Leitung::ZusatzBeenden() {
+    if (!zusatz_[0]) return;
+    zusatz_ende_ = true;
+    if (!getrennt_ && zusatz_offen_ > 0) {
+        const usb_device_handle_t dev = zusatz_[0]->device_handle;
+        const uint8_t ep = zusatz_[0]->bEndpointAddress;
+        if (usb_host_endpoint_halt(dev, ep) == ESP_OK) usb_host_endpoint_flush(dev, ep);
+        usb_host_endpoint_clear(dev, ep);
+    }
+    for (int i = 0; i < 100 && zusatz_offen_ > 0; ++i) vTaskDelay(pdMS_TO_TICKS(10));
+    if (zusatz_offen_ > 0) ESP_LOGW(TAG, "%d Empfangsauftraege noch offen.", zusatz_offen_);
+    for (usb_transfer_t*& t : zusatz_) {
+        if (t && zusatz_offen_ <= 0) usb_host_transfer_free(t);
+        t = nullptr;
+    }
+    zusatz_offen_ = 0;
+}
 
 bool Leitung::DatenRueckruf(const uint8_t* data, size_t len, void* arg) {
     Leitung* self = static_cast<Leitung*>(arg);
@@ -70,7 +155,9 @@ bool Leitung::Oeffnen(uint16_t vid, uint16_t pid, uint8_t adresse, uint32_t baud
 
     esp_err_t err;
     if (vid == NANJING_QINHENG_MICROE_VID) {
+        TreiberVorrang(true);
         err = ch34x_vcp_open(pid, 0, &cfg, &hdl_);
+        if (err != ESP_OK) TreiberVorrang(false);
     } else if (vid == SILICON_LABS_VID) {
         err = cp210x_vcp_open(pid, 0, &cfg, &hdl_);
     } else if (vid == FTDI_VID) {
@@ -110,6 +197,7 @@ bool Leitung::Oeffnen(uint16_t vid, uint16_t pid, uint8_t adresse, uint32_t baud
         // Wie RAW-TURN am PC (serial.cpp): DTR und RTS aus.
         cdc_acm_host_set_control_line_state(hdl_, false, false);
     }
+    if (vid == NANJING_QINHENG_MICROE_VID) ZusatzStarten();
     ESP_LOGI(TAG, "Offen: %04X:%04X, %lu Baud", vid, pid, (unsigned long)baud);
     return true;
 }
@@ -166,8 +254,10 @@ bool Leitung::Cp210xFlusssteuerung(uint8_t* vorher) {
 
 void Leitung::Schliessen() {
     if (hdl_) {
+        ZusatzBeenden();
         cdc_acm_host_close(hdl_);
         hdl_ = nullptr;
+        TreiberVorrang(false);
     }
 }
 

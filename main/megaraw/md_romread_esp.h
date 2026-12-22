@@ -5,34 +5,18 @@
 
 #include "ed_usb.h"
 
-// ESP32-Portierung von md_romread.h (Original: cpp_fpga\md_romread.h).
-// Das Verfahren stammt unveraendert aus dem veroeffentlichten Werkzeug und
-// laeuft dort auf echter Hardware fehlerfrei - es wird hier NICHT ersetzt,
-// nur uebertragen. `readRom()` (ganzes ROM ueber USB holen) fehlt bewusst,
-// das braucht hier niemand.
-//
-// Zwei Dinge sind gegenueber dem Original angepasst, und beide betreffen
-// die Uebertragung, nicht das Verfahren:
+// Hash des laufenden Spiels ueber den Mapper, Verfahren wie MEGA-RAW am PC.
 //
 //  1. Jeder Zugriff auf den 8192-Byte-Puffer laeuft in 1024-Byte-Stuecken.
-//     Die PC-Fassung schreibt und liest ueber die serielle Schnittstelle,
-//     dort ist die Groesse unkritisch. Ueber USB war ein Transfer dieser
-//     Groesse ungetestet - und der Puffer bei 0x8000 enthaelt den
-//     Menuecode der Konsole. Bleibt der halb ueberschrieben, springt die
-//     CPU beim Menueaufruf hinein: Bildfehler plus ILLEGAL INSTRUCTION.
-//  2. Das Original hat einen stillen Kurzschluss: kommt die Sicherung des
-//     Puffers unvollstaendig zurueck, wird gar nicht wiederhergestellt und
-//     der zerstoerte Inhalt bleibt kommentarlos stehen. Hier wird in dem
-//     Fall vorher abgebrochen - dann ist nichts angefasst.
-//  3. Die Groessenprobe korrigiert die Header-Groesse nicht mehr selbst.
-//     Hinter einem Spiel koennen Reste eines frueher geladenen Spiels liegen.
-//     Die groessere Groesse ist Ersatzweg, wenn RA den Hash zur Header-Groesse
-//     nicht kennt (groessenwahl.h).
+//     Der Puffer bei 0x8000 enthaelt den Menuecode der Konsole.
+//  2. Kommt die Sicherung des Puffers unvollstaendig zurueck, wird vorher
+//     abgebrochen und nichts angefasst.
+//  3. Die Groessenprobe aendert die Header-Groesse nicht. Hinter einem Spiel
+//     koennen Reste eines frueher geladenen Spiels liegen. Die groessere
+//     Groesse ist Ersatzweg, wenn RA den Hash zur Header-Groesse nicht kennt
+//     (groessenwahl.h).
 //
-// Ebenfalls wichtig, aber ausserhalb dieser Datei geloest: die Erkennung
-// laeuft genau EINMAL je Spiel. Ein Fehler in der Spielwechsel-Erkennung
-// hatte sie zeitweise alle paar Sekunden angestossen; das PC-Werkzeug
-// ruft sie nur auf Anforderung auf.
+// Die Erkennung laeuft genau EINMAL je Spiel.
 
 namespace mdrom {
 

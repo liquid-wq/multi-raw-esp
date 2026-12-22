@@ -22,12 +22,12 @@ namespace {
 const char* TAG = "WLAN";
 constexpr EventBits_t kVerbunden = BIT0;
 constexpr EventBits_t kSucheFertig = BIT1;
-// Nur eine Suche zur Zeit: Startsuche des Hotspots und Suche des
-// Einrichtungsprogramms liefen sonst gleichzeitig, danach kam jede Suche nach
-// 1 ms leer zurueck.
+// Nur eine Suche zur Zeit: Die Startsuche des Hotspots und die Suche des
+// Einrichtungsprogramms duerfen nicht gleichzeitig laufen.
 SemaphoreHandle_t s_such_sperre = nullptr;
 EventGroupHandle_t s_ereignisse = nullptr;
 int s_versuche = 0;
+int s_abweisungen = 0;      // in Folge
 bool s_soll_verbinden = false;
 bool s_hotspot = false;
 esp_netif_t* s_ap_netif = nullptr;
@@ -41,9 +41,15 @@ void Ereignis(void*, esp_event_base_t basis, int32_t id, void* daten) {
         xEventGroupClearBits(s_ereignisse, kVerbunden);
         if (!s_soll_verbinden) return;
         ++s_versuche;
+        const wifi_event_sta_disconnected_t* g = static_cast<const wifi_event_sta_disconnected_t*>(daten);
+        const int grund = g ? (int)g->reason : 0;
+        const bool abgewiesen = grund == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
+                                grund == WIFI_REASON_HANDSHAKE_TIMEOUT ||
+                                grund == WIFI_REASON_MIC_FAILURE || grund == WIFI_REASON_AUTH_FAIL;
+        s_abweisungen = abgewiesen ? s_abweisungen + 1 : 0;
         // Nicht aufgeben: Am Geraet sitzt niemand, der neu startet.
         if (s_versuche <= 5 || s_versuche % 10 == 0)
-            ESP_LOGI(TAG, "Verbindung weg, neuer Versuch (%d).", s_versuche);
+            ESP_LOGI(TAG, "Verbindung weg (Grund %d), neuer Versuch (%d).", grund, s_versuche);
         esp_wifi_connect();
     } else if (basis == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
         const wifi_event_sta_scan_done_t* s = static_cast<const wifi_event_sta_scan_done_t*>(daten);
@@ -57,6 +63,7 @@ void Ereignis(void*, esp_event_base_t basis, int32_t id, void* daten) {
         const ip_event_got_ip_t* e = static_cast<const ip_event_got_ip_t*>(daten);
         ESP_LOGI(TAG, "IP erhalten: " IPSTR, IP2STR(&e->ip_info.ip));
         s_versuche = 0;
+        s_abweisungen = 0;
         xEventGroupSetBits(s_ereignisse, kVerbunden);
     }
 }
@@ -80,8 +87,7 @@ void WlanStarten() {
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
-    // Kein Modem-Schlaf: Beim Aufwachen aus dem Stromsparmodus kam es zu
-    // Abstuerzen. Das Geraet haengt ohnehin am Strom.
+    // Kein Modem-Schlaf: Das Geraet haengt ohnehin am Strom.
     esp_wifi_set_ps(WIFI_PS_NONE);
 }
 
@@ -97,6 +103,7 @@ bool WlanVerbinden(const std::string& name, const std::string& passwort, int tim
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
     s_soll_verbinden = true;
     s_versuche = 0;
+    s_abweisungen = 0;
     ESP_LOGI(TAG, "Verbinde mit \"%s\" ...", name.c_str());
     esp_wifi_connect();
     const EventBits_t b = xEventGroupWaitBits(s_ereignisse, kVerbunden, pdFALSE, pdFALSE,
@@ -107,6 +114,8 @@ bool WlanVerbinden(const std::string& name, const std::string& passwort, int tim
 bool WlanSteht() {
     return s_ereignisse && (xEventGroupGetBits(s_ereignisse) & kVerbunden);
 }
+
+bool WlanAbgewiesen() { return s_abweisungen >= 3; }
 
 bool WlanBereit() { return s_ereignisse != nullptr; }
 
@@ -151,8 +160,7 @@ esp_err_t EinmalSuchen(uint16_t* anzahl) {
     esp_err_t e = ESP_FAIL;
     for (int i = 0; i < 4; ++i) {
         const int64_t start = esp_timer_get_time();
-        // Ohne Blockieren starten und selbst auf SCAN_DONE warten: Die
-        // blockierende Suche kam nach einer Doppelsuche sofort leer zurueck.
+        // Ohne Blockieren starten und selbst auf SCAN_DONE warten.
         xEventGroupClearBits(s_ereignisse, kSucheFertig);
         e = esp_wifi_scan_start(&sc, false);
         if (e == ESP_OK &&

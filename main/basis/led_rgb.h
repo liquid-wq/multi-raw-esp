@@ -2,24 +2,15 @@
 
 // Statusanzeige ueber die eingebaute RGB-LED (WS2812) des Boards.
 //
-// Ohne Monitor gibt es sonst kein Zeichen, wann das Geraet bereit ist -
-// und ohne das ist der Betrieb ohne PC nicht benutzbar: der Spieler muss
-// wissen, ab wann er das Level betreten darf (der Wertespiegel ist
-// schreibgetrieben, wer zu frueh startet, loest nichts aus).
+// Zeigt ohne Monitor, wann das Geraet bereit ist: Der Wertespiegel ist
+// schreibgetrieben, das Level soll erst danach betreten werden.
 //
-// Bewusst OHNE die Komponente `espressif/led_strip`: die hatte in Version
-// 2.5.3 einen eigenen Baufehler (fehlendes esp_heap_caps.h im SPI-Backend)
-// und hat den Bau unabhaengig von unserem Code abgebrochen. Hier direkt
-// ueber die RMT-Einheit, das ist eine Handvoll Zeilen und haengt an nichts
-// Fremdem.
+// Direkt ueber die RMT-Einheit, ohne weitere Komponente.
 //
 // Schlaegt die Einrichtung fehl, werden alle Aufrufe still zu Leerlauf -
 // eine fehlende LED darf den Betrieb nie aufhalten.
 
-// Rueckfallwerte, falls die sdkconfig die Eintraege (noch) nicht kennt -
-// etwa weil die Kconfig.projbuild nicht mitkopiert wurde. Ohne das bricht
-// der Bau mit "CONFIG_RA_LED_HELLIGKEIT was not declared" ab, obwohl am
-// Code nichts fehlt.
+// Rueckfallwerte, falls die sdkconfig die Eintraege nicht kennt.
 #ifndef CONFIG_RA_LED_GPIO
 #define CONFIG_RA_LED_GPIO 48
 #endif

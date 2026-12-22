@@ -68,8 +68,7 @@ HttpAntwort Anfrage(const std::string& host, const std::string& pfad,
 
     // Nicht esp_http_client_perform: Das bricht bei HTTP 401 mit
     // ESP_ERR_NOT_SUPPORTED ab, sobald der Server "WWW-Authenticate: Bearer"
-    // schickt (RetroAchievements bei abgelehntem Schluessel), und der Koerper mit der Absage geht verloren. Die Anmeldung
-    // hielt das fuer einen Netzfehler und versuchte es endlos. Deshalb hier
+    // schickt, und der Koerper mit der Absage geht verloren. Deshalb hier
     // oeffnen, senden, Kopf holen und den Koerper bei jedem Status lesen.
     const int laenge = formular ? (int)formular->size() : 0;
     esp_err_t err = esp_http_client_open(c, laenge);

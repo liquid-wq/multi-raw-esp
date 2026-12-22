@@ -26,6 +26,7 @@ struct RaSpiel {
     std::string titel;
     std::string hash;
     std::vector<RaAchievement> achievements;
+    std::string praesenz;      // Rich-Presence-Skript
     // Wie viele RetroAchievements insgesamt geliefert hat, und wie viele davon
     // nicht im Kernsatz stehen. Ohne diese beiden Zahlen sieht ein Spiel ohne
     // Achievements genauso aus wie eines, dessen Satz nur inoffiziell ist.

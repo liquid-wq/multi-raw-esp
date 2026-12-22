@@ -30,9 +30,7 @@ std::vector<std::string> WatchZeilen(const std::vector<uint32_t>& adressen,
         if (fehler) {
             char t[220];
             std::snprintf(t, sizeof(t),
-                T("%d Watch-Adressen, aber ra_mailbox.c akzeptiert nur %d. Dort zuerst "
-                  "erhöhen und den Patch neu bauen, sonst schneidet die Firmware "
-                  "überzählige Einträge ohne Fehlermeldung ab."),
+                T("%d Watch-Adressen, aber die SAROO nimmt nur %d an."),
                 n, kFirmwareMaxEintraege);
             *fehler = t;
         }
@@ -55,10 +53,8 @@ std::vector<std::string> WatchZeilen(const std::vector<uint32_t>& adressen,
     aus.push_back(Zeile(basis + kEintragZaehlOffset, (uint32_t)n << 16));
     for (int i = 0; i < n; ++i) {
         const uint32_t off = (uint32_t)(kEintraegeOffset + i * kEintragBreite);
-        // Nur die Adresse, eine Zeile je Eintrag. SIZE liest niemand, VALUE
-        // setzt die Saturn-Firmware beim Spielstart selbst auf null
-        // (ra_watch_laden). So passen mehr Eintraege in den
-        // Konfigurationspuffer der SAROO.
+        // Nur die Adresse, eine Zeile je Eintrag; VALUE setzt die
+        // Saturn-Firmware beim Spielstart selbst auf null.
         aus.push_back(Zeile(basis + off, adressen[(size_t)i]));
     }
     return aus;

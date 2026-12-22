@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-# rcheevos (MIT): components/rcheevos, Quelltext in deps/rcheevos.
+# rcheevos (MIT): components/rcheevos.
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/components")
 
 # Build-Nummer (main/CMakeLists.txt, MR_BUILD) auch als Programmversion: sie

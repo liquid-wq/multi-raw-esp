@@ -8,9 +8,7 @@
 #include <stdexcept>
 #include <set>
 
-// Der eigentliche HTTP-Call ist injizierbar (RequestFn), damit diese Logik
-// ohne echtes Netzwerk testbar ist. Fuer die Qt-Phase wird RequestFn durch
-// einen echten QNetworkAccessManager-Aufruf ersetzt (ra_request()-Aequivalent).
+// Der eigentliche HTTP-Call ist austauschbar (RequestFn).
 
 struct RateLimited : std::runtime_error {
     int retry_after;

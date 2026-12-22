@@ -1,5 +1,4 @@
 // Laeuft auf dem EverDrive N8 PRO statt des Spiels das EverDrive-Menue?
-// Ohne ESP-Abhaengigkeit, damit es auch am PC geprueft werden kann.
 // Gleiche Regel wie RAW-NES am PC.
 #pragma once
 

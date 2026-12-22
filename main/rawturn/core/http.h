@@ -1,12 +1,5 @@
-// HTTPS ueber WinHTTP.
-//
-// Absichtlich klein gehalten: Die RetroAchievements-Anbindung braucht genau
-// GET und POST mit Formularinhalt. Keine Fremdbibliothek, kein eigener
-// TLS-Stapel -- WinHTTP gehoert zu Windows.
-//
-// Das Gegenstueck in mega-raw heisst ra_network und wurde fuer den ESP32
-// gegen esp_http_client getauscht. Dieselbe Naht wird hier eingehalten: Nur
-// diese Datei kennt die Plattform, alles darueber nicht.
+// HTTPS fuer die RetroAchievements-Anbindung: GET und POST mit
+// Formularinhalt. Alles darueber kennt die Plattform nicht.
 #pragma once
 
 #include <string>

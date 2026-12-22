@@ -1,8 +1,7 @@
 // Liest eine iNES-Datei Block fuer Block mit: liefert die Bytes fuer den
 // RA-Hash (alles ausser den 16 Byte des iNES-Kopfs, wie rawnes::inesMd5) und
 // prueft, ob die Sprungadressen NMI und Reset des laufenden Spiels am Ende
-// eines 8-KB-Bereichs des PRG-ROM stehen (wie RAW-NES am PC). Ohne
-// ESP-Abhaengigkeit, damit es am PC gegen RAW-NES geprueft werden kann.
+// eines 8-KB-Bereichs des PRG-ROM stehen (wie RAW-NES am PC).
 #pragma once
 
 #include <algorithm>

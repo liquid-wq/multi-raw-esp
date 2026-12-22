@@ -28,6 +28,9 @@ public:
     // Laeuft das Modul noch? false, sobald es sich nach dem Abziehen
     // vollstaendig beendet und alles freigegeben hat.
     virtual bool Laeuft() const = 0;
+    // Dasselbe Geraet ist nach einem kurzen Abriss wieder da. true: Das Modul
+    // macht damit weiter, statt neu gestartet zu werden.
+    virtual bool Uebernimmt(const basis::NeuesGeraet&) { return false; }
 };
 
 Modul& ModulRawTurn();

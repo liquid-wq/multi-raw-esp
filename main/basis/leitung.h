@@ -62,6 +62,15 @@ private:
     static bool DatenRueckruf(const uint8_t* data, size_t len, void* arg);
     static void EreignisRueckruf(const cdc_acm_host_dev_event_data_t* e, void* arg);
 
+    // Weitere Empfangsauftraege neben dem des CDC-Treibers.
+    static void ZusatzRueckruf(usb_transfer_t* t);
+    void ZusatzStarten();
+    void ZusatzBeenden();
+    static constexpr int kZusatz = 3;
+    usb_transfer_t* zusatz_[kZusatz] = {};
+    volatile int zusatz_offen_ = 0;       // nur die Treiberaufgabe zaehlt herunter
+    volatile bool zusatz_ende_ = false;
+
     cdc_acm_dev_hdl_t hdl_ = nullptr;
     StreamBufferHandle_t strom_ = nullptr;
     volatile bool getrennt_ = false;

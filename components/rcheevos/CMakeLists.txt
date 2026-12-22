@@ -1,6 +1,4 @@
 # rcheevos (MIT), https://github.com/RetroAchievements/rcheevos
-# Expected in deps/rcheevos next to this repository's main folder, or set
-# RCHEEVOS_DIR when configuring.
 if(NOT DEFINED RCHEEVOS_DIR)
     set(RCHEEVOS_DIR "${CMAKE_CURRENT_LIST_DIR}/../../deps/rcheevos")
 endif()
@@ -24,7 +22,7 @@ list(APPEND RC_SRCS
 idf_component_register(
     SRCS ${RC_SRCS}
     INCLUDE_DIRS "${RCHEEVOS_DIR}/include" "${RCHEEVOS_DIR}/src/rhash"
-    PRIV_INCLUDE_DIRS "${RCHEEVOS_DIR}/src" "${RCHEEVOS_DIR}/src/rcheevos"
+                 "${RCHEEVOS_DIR}/src" "${RCHEEVOS_DIR}/src/rcheevos"
 )
 target_compile_definitions(${COMPONENT_LIB} PUBLIC RC_DISABLE_LUA)
 # uint32_t is unsigned long on Xtensa; rcheevos mixes it with unsigned int in

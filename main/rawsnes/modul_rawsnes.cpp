@@ -251,7 +251,7 @@ private:
             hashes_[schluessel] = md5;
         }
 
-        // Netzfehler sind kein "unbekannt": bald erneut versuchen und ehrlich melden.
+        // Netzfehler sind kein "unbekannt": bald erneut versuchen und melden.
         std::optional<long long> gid;
         try {
             gid = client.ra_gameid(md5, true);

@@ -85,7 +85,7 @@ bool TasteGehalten() {
     }
 }
 
-// Waehrend der Entwicklung: Zugang aus der sdkconfig, falls dort einer steht.
+// Zugang aus der sdkconfig, falls dort einer steht.
 void SdkconfigZugang(basis::Zugang* z) {
     if (z->Einrichtbar()) return;
     if (std::strcmp(CONFIG_RA_WIFI_SSID, "myssid") == 0) return;
@@ -194,9 +194,13 @@ extern "C" void app_main(void) {
     if (!basis::WlanVerbinden(zugang.wlan_name, zugang.wlan_passwort, 30000)) {
         ESP_LOGW(TAG, "WLAN \"%s\" nicht erreichbar.", zugang.wlan_name.c_str());
         basis::KonsoleMelden("WLAN_FEHLER");
-        basis::OsscMeldung("WiFi error", "\"" + zugang.wlan_name + "\" not reachable or wrong password", true);
-        zugang.fehler = "Das WLAN \"" + zugang.wlan_name +
-                        "\" war nicht erreichbar, oder das Passwort stimmt nicht.";
+        if (basis::WlanAbgewiesen()) {
+            basis::OsscMeldung("WiFi login failed", "Check the password for \"" + zugang.wlan_name + "\"", true);
+            zugang.fehler = "Das WLAN \"" + zugang.wlan_name + "\" lehnt die Anmeldung ab. Stimmt das Passwort?";
+        } else {
+            basis::OsscMeldung("WiFi not found yet", "Still trying \"" + zugang.wlan_name + "\"", true);
+            zugang.fehler = "Das WLAN \"" + zugang.wlan_name + "\" war noch nicht erreichbar.";
+        }
         basis::ZugangSpeichern(zugang);
         EinrichtungOffen(zugang);
     }
@@ -220,7 +224,7 @@ extern "C" void app_main(void) {
 
     while (true) {
         basis::NeuesGeraet g;
-        if (basis::NaechstesGeraet(&g, 200)) {
+        if (basis::NaechstesGeraet(&g, 200) && !(aktiv && aktiv->Uebernimmt(g))) {
             wartend = g;
             wartet = true;
         }

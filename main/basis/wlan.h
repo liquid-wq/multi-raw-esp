@@ -1,4 +1,4 @@
-﻿// WLAN-Verbindung, eigener Hotspot fuer die Einrichtung, Uhrzeit.
+// WLAN-Verbindung, eigener Hotspot fuer die Einrichtung, Uhrzeit.
 #pragma once
 
 #include <string>
@@ -13,6 +13,10 @@ void WlanStarten();
 // spaeteren Abbruch wird im Hintergrund ohne Ende neu verbunden.
 bool WlanVerbinden(const std::string& name, const std::string& passwort, int timeout_ms);
 bool WlanSteht();
+
+// Hat der Router die Anmeldung seit WlanVerbinden() mehrfach hintereinander
+// abgewiesen? Nur dann liegt es am Passwort.
+bool WlanAbgewiesen();
 
 // Laeuft der WLAN-Treiber schon? Vorher ist keine Suche moeglich.
 bool WlanBereit();

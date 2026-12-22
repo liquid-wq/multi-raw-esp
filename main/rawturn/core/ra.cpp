@@ -183,6 +183,7 @@ bool RaClient::SpielLaden(uint32_t spielkennung, const std::string& hash,
     aus->id = antwort.id;
     aus->titel = antwort.title ? antwort.title : "";
     aus->hash = hash;
+    aus->praesenz = antwort.rich_presence_script ? antwort.rich_presence_script : "";
     aus->achievements.clear();
     aus->geliefert = (int)antwort.num_achievements;
     aus->inoffiziell = 0;
@@ -235,9 +236,7 @@ bool RaClient::SitzungStarten(RaSpiel* spiel, bool hardcore, std::string* fehler
     }
 
     // Nur Eintraege uebernehmen, die es im geladenen Satz auch gibt. Die
-    // Sitzungsantwort enthaelt auch zurueckgezogene und fremde Kennungen --
-    // genau daran lag der Fehler "17 Achievements, 1 bereits freigeschaltet",
-    // waehrend alle Zeilen auf gesperrt standen.
+    // Sitzungsantwort enthaelt auch zurueckgezogene und fremde Kennungen.
     // Hardcore-Freischaltungen gelten auch im Normalmodus; die Liste "Unlocks"
     // enthaelt nur die, die es allein im Normalmodus gibt.
     auto markieren = [spiel](const rc_api_unlock_entry_t* liste, uint32_t anzahl) {

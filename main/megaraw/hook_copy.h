@@ -18,8 +18,7 @@
 //          $200000: addr[20:15] Slot, addr[14:9] Byte, addr[8:1] Wert.
 //
 // Am Ende steht ein Pruefwert (A55A) an einer freien Stelle im Spiegel,
-// danach jmp $3FFF00. Die Ausgabe ist byteweise gleich mit dem
-// Python-Generator, der jede Zeile per Disassembler prueft.
+// danach jmp $3FFF00.
 
 namespace zusatz { struct Info; }
 
