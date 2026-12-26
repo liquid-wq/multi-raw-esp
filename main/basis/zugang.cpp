@@ -1,5 +1,7 @@
 #include "zugang.h"
 
+#include "popup_wahl.h"
+
 #include "esp_random.h"
 #include "nvs.h"
 #include <atomic>
@@ -146,6 +148,47 @@ bool TestregionSpeichern(bool ntsc) {
     if (ok) wert.store(ntsc);
     return ok;
 }
+
+namespace {
+std::atomic<uint32_t> s_popup_konsole{0};
+
+std::atomic<uint32_t>& Popup() {
+    static std::atomic<uint32_t> wert{[] {
+        nvs_handle_t h;
+        uint32_t n = 0;
+        if (nvs_open("popup", NVS_READONLY, &h) == ESP_OK) {
+            if (nvs_get_u32(h, "konsolen", &n) != ESP_OK) n = 0;
+            nvs_close(h);
+        }
+        return n;
+    }()};
+    return wert;
+}
+}
+
+uint32_t PopupAlle() { return Popup().load(); }
+
+int PopupWahl(uint32_t modul_bit) {
+    for (int i = 0; i < 16; ++i)
+        if (modul_bit == (1u << i)) return PopupAus(PopupAlle(), i);
+    return kPopupAutomatisch;
+}
+
+bool PopupWahlSpeichern(int bitnr, int wahl) {
+    if (!PopupGueltig(wahl) || bitnr < 0 || bitnr > 15) return false;
+    const uint32_t alle = PopupMit(PopupAlle(), bitnr, wahl);
+    if (alle == PopupAlle()) return true;
+    nvs_handle_t h;
+    if (nvs_open("popup", NVS_READWRITE, &h) != ESP_OK) return false;
+    const bool ok = nvs_set_u32(h, "konsolen", alle) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    if (ok) Popup().store(alle);
+    return ok;
+}
+
+void PopupKonsole(uint32_t modul_bit) { s_popup_konsole.store(modul_bit); }
+
+bool PopupOsscErlaubt() { return PopupOsscErlaubt(PopupAlle(), s_popup_konsole.load(), ModuleLaden()); }
 
 uint32_t ModulBit(const std::string& name) {
     if (name == "MEGA-RAW") return kModulMegaRaw;

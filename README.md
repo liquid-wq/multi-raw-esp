@@ -11,12 +11,14 @@ your console's cartridge or adapter over USB, to RetroAchievements over your
 WiFi and, if you have one, to an OSSC with
 [RAW-BEAM](https://liquid-wq.github.io/raw-beam/). Your PC can
 stay off. With the OSSC, popups and your achievement list appear right in your
-TV picture.
+TV picture. On the NES, popups also appear without an OSSC, directly in the
+picture of the console.
 
 Supported consoles:
 
 - MEGA-RAW – Mega Drive with a Mega EverDrive PRO
 - DREAM-RAW – Dreamcast with a GDEMU and a Coder's Cable
+- RAW-NES – NES with an EverDrive N8 PRO
 - RAW-SNES – Super Nintendo with an FXPak Pro
 - RAW-TURN – Sega Saturn with a SAROO
 
@@ -26,7 +28,10 @@ More tools follow as updates through the setup program.
 
 - An ESP32-S3-DevKitC-1 N16R8 board (16 MB flash, 8 MB PSRAM)
 - Windows for the setup, a WiFi network and a free RetroAchievements account
-- For popups and the achievement list: an OSSC with RAW-BEAM
+- For popups and the achievement list: an OSSC with RAW-BEAM. On the NES, popups
+  work without it
+- For the NES: the USB cable of the EverDrive N8 PRO. The setup program prepares
+  the SD card once, backs up the original mappers first and can restore them
 - For the Saturn: a SAROO with the RAW-TURN firmware and its USB-to-serial
   adapter. The [RAW-TURN](https://github.com/liquid-wq/raw-turn) program for the
   PC installs that firmware once and shows how to connect the adapter.
@@ -44,6 +49,10 @@ the board.
    and enter your WiFi and RetroAchievements login.
 4. Unplug the board from the PC and connect a power supply to **COM**.
 5. Connect your console's cable to **USB** and switch the console on.
+
+With an OSSC, five wires connect the board to its JTAG port:
+
+![Wiring plan: OSSC JTAG pin 1 to ESP pin 4, pin 3 to 5, pin 5 to 6, pin 9 to 7, pin 10 to GND. Pin 4 of the OSSC stays empty.](https://liquid-wq.github.io/raw-beam/img/wiring.png)
 
 The same program keeps the board up to date. When a new version or a new tool
 is released, it shows up there and installs with one click. The board tells you

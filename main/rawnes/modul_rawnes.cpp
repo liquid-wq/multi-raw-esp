@@ -1,15 +1,16 @@
 // RAW-NES auf dem Geraet: EverDrive N8 PRO am USB-Host-Anschluss.
 //
-// Ablauf wie in RAW-NES am PC: laeuft ein Spiel mit dem RAW-NES-Kern (Build-Kennung im
+// Ablauf wie MonitorWorker der PC-Fassung (raw-nes-exe worker.cpp, Release
+// 3.0.0): laeuft ein Spiel mit dem RAW-NES-Kern (Build-Kennung im
 // Snoop-Fenster), die vom EverDrive gestartete Datei (EDN8/sysdata/
 // registry.bin) von der SD-Karte lesen, gegen die Sprungadressen des
 // laufenden Spiels pruefen und ihren RA-Hash bilden; Set holen; die
 // gebrauchten Adressen aus dem Snoop-Fenster lesen und auswerten.
-// Schutz gegen Fehlbuchungen wie am PC: eine Abfrage zaehlt
+// Schutz gegen Fehlbuchungen wie am PC (core/Plausibel): eine Abfrage zaehlt
 // nicht, wenn die Build-Kennung nicht stimmt oder alle Werte FF bzw. 00 sind,
 // und ausgewertet wird erst nach drei weiteren plausiblen Abfragen.
 // Rahmen, Anmeldung, Sitzung, Nachbuchen und Rich Presence wie RAW-SNES auf
-// dem Geraet.
+// dem Geraet (modul_rawsnes.cpp).
 //
 // Auf dem Geraet nur Softcore, wie MEGA-RAW und RAW-SNES.
 
@@ -31,8 +32,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "basis/buchung.h"
 #include "basis/led_rgb.h"
 #include "basis/ossc.h"
+#include "basis/zugang.h"
 #include "basis/leitung.h"
 #include "core/ra.h"
 #include "rc_runtime.h"
@@ -41,23 +44,27 @@
 #include "ra_network_esp.h"
 #include "rawnes/n8_esp.h"
 #include "rawnes/menue_pruefung.h"
-#include "rawsnes/ConditionEngine.h"
+#include "rawnes/kennung_pruefung.h"
+#include "rawnes/einblendung.h"
+#include "rawnes/fassung.h"
+#include "rawnes/nes_speicher.h"
+#include "rawnes/scharf.h"
+#include "rawnes/ConditionEngine.h"
 
 namespace {
 
 const char* TAG = "RAW-NES";
 
-// Snoop-Fenster des RAW-NES-Kerns
+// Snoop-Fenster des RAW-NES-Kerns (rawnes_snoop.sv, raw-nes-exe rawnes_addr.h)
 constexpr uint32_t kSnoopBase = 0x1808000;
 constexpr uint32_t kSnoopBaseAlt = 0x1804000;
 constexpr uint32_t kVecOffset = 0x0800;     // $FFF8-$FFFF
 constexpr uint32_t kBuildOffset = 0x0810;   // Build-Kennung, dann Reset-Zaehler
-constexpr uint32_t kWramOffset = 0x2000;    // Spiegel von $6000-$7FFF
 constexpr int kBuildErwartet = 12;          // 11 = aeltere Kerne ohne Bildpuffer
 constexpr int kBuildAlt = 11;
 const char* kRegistry = "EDN8/sysdata/registry.bin";
 
-constexpr int kAuswerteVerzoegerung = 3;    // wie RAW-NES am PC
+constexpr int kAuswerteVerzoegerung = 3;    // wie raw-nes-exe core/Plausibel.h
 constexpr int kUnplausibelStopp = 20;       // ca. 1 s bei 50 ms je Abfrage
 constexpr int64_t kInfoAbstandMs = 2000;
 constexpr int kWarmMinAktiv = 3;
@@ -65,15 +72,12 @@ constexpr int64_t kWarmMs = 5000;
 
 int64_t JetztMs() { return esp_timer_get_time() / 1000; }
 
-// Stelle einer NES-Adresse im Snoop-Fenster (wie RAW-NES am PC).
-std::optional<uint32_t> SnoopStelle(uint32_t adresse) {
-    if (adresse <= 0x07FF) return adresse;
-    if (adresse >= 0x6000 && adresse <= 0x7FFF) return kWramOffset + (adresse - 0x6000);
-    return std::nullopt;
-}
+using nes::Leseplan;
+using nes::SnoopStelle;
+using nes::Stueck;
 
-// Wie RAW-NES am PC.
-std::string UnplausibelGrund(int buildGelesen, int buildErwartet, const rawsnes::RamMap& ram) {
+// Wie raw-nes-exe core/Plausibel.cpp unplausibelGrund.
+std::string UnplausibelGrund(int buildGelesen, int buildErwartet, const rawnes::RamMap& ram) {
     if (buildGelesen < 0) return "build ?";
     if (buildErwartet >= 0 && buildGelesen != buildErwartet) {
         char t[16];
@@ -97,7 +101,7 @@ struct Ach {
     std::string titel;
     std::string beschreibung;
     int punkte = 0;
-    std::unique_ptr<rawsnes::AchievementRuntime> rt;
+    std::unique_ptr<rawnes::AchievementRuntime> rt;
     std::set<uint32_t> noetig;
     bool lesbar = true;     // alle Adressen im Snoop-Fenster
     bool erledigt = false;
@@ -153,8 +157,8 @@ Spiel AusPatch(long long gid, const Json& patch) {
         x.beschreibung = str("Description");
         if (const Json* p = a.find("Points"); p && p->type() == Json::Type::Int) x.punkte = (int)p->as_int();
         const std::string mem = str("MemAddr");
-        x.rt = std::make_unique<rawsnes::AchievementRuntime>(mem);
-        for (uint32_t adr : rawsnes::collectAddresses({{std::to_string(x.id), mem}})) {
+        x.rt = std::make_unique<rawnes::AchievementRuntime>(mem);
+        for (uint32_t adr : rawnes::collectAddresses({{std::to_string(x.id), mem}})) {
             x.noetig.insert(adr);
             if (!SnoopStelle(adr)) x.lesbar = false;
         }
@@ -176,6 +180,7 @@ public:
         geraet_ = g;
         anmeldung_ = a;
         laeuft_ = true;
+        basis::BuchungAnmelden(a.benutzer, a.token);
         // Wie RAW-SNES: TLS und Ausnahmen brauchen Platz.
         if (xTaskCreatePinnedToCore(&RawNes::Aufgabe, "rawnes", 32768, this, 5, nullptr, 1) != pdPASS) {
             laeuft_ = false;
@@ -234,13 +239,22 @@ private:
         vTaskDelay(pdMS_TO_TICKS(100));
         rawnes_esp::N8 n8(leitung_);
         ESP_LOGI(TAG, "EverDrive N8 PRO verbunden.");
-        basis::OsscMeldung("EverDrive N8 PRO connected", "Waiting for a game", true);
+        // Beim Einschalten der Konsole meldet sich das EverDrive zweimal kurz
+        // hintereinander an: erst melden, wenn die Verbindung steht.
+        const int64_t melden_ab = JetztMs() + 1500;
         led::zeige(led::Zustand::WartetAufSpiel);
 
-        RaCache cache("/spiffs/ra_cache_nes.json");
-        RaClient client(cache, make_esp_request_fn());
+        // Bleibt ueber das Aus- und Einschalten der Konsole erhalten; begrenzt
+        // auf wenige Sets (Speicher) und 12 Stunden (neue Achievements).
+        if (!cache_ || cache_sets_ >= 4 || JetztMs() - cache_seit_ > 12LL * 3600 * 1000) {
+            cache_ = std::make_unique<RaCache>("/spiffs/ra_cache_nes.json");
+            cache_sets_ = 0;
+            cache_seit_ = JetztMs();
+        }
+        RaClient client(*cache_, make_esp_request_fn(true));
         std::string gesperrt;   // Spiel ohne Set oder ohne lesbare Datei: erst nach einem Wechsel erneut
-        bool warten_gemeldet = true;
+        bool warten_gemeldet = false;
+        rawnes_esp::KennungWarten kennung_warten;
 
         while (!Weg()) {
             try {
@@ -259,7 +273,8 @@ private:
                 if (schluessel.empty() || schluessel == gesperrt) {
                     if (schluessel.empty()) {
                         gesperrt.clear();
-                        if (!warten_gemeldet) {   // zurueck im Menue
+                        kennung_warten.Neu();
+                        if (!warten_gemeldet && JetztMs() >= melden_ab) {   // auch zurueck im Menue
                             warten_gemeldet = true;
                             basis::OsscListe("", {});
                             basis::OsscMeldung("EverDrive N8 PRO connected", "Waiting for a game", true);
@@ -269,12 +284,19 @@ private:
                     vTaskDelay(pdMS_TO_TICKS(1000));
                     continue;
                 }
+                if (!kennung_warten.Fertig(schluessel, JetztMs())) {
+                    vTaskDelay(pdMS_TO_TICKS(200));
+                    continue;
+                }
                 warten_gemeldet = false;
+                spiel_seit_ = JetztMs();
                 ESP_LOGI(TAG, "Spiel mit RAW-NES-Kern (Build %d, Fenster 0x%07lx), Sprungadressen [%s].", build,
                          (unsigned long)fenster, schluessel.c_str());
                 Spiel s;
                 const Erkannt e = Erkennen(n8, client, fenster, schluessel, &s);
                 if (e == Erkannt::Nein) {
+                    gesperrt = schluessel;
+                    led::zeige(led::Zustand::WartetAufSpiel);
                     gesperrt = schluessel;
                     continue;
                 }
@@ -301,7 +323,7 @@ private:
     }
 
     // Gestartete Datei vom EverDrive: Pfad aus registry.bin, Datei lesen,
-    // Sprungadressen pruefen, RA-Hash (wie RAW-NES am PC).
+    // Sprungadressen pruefen, RA-Hash.
     std::string DateiHash(rawnes_esp::N8& n8, uint32_t fenster, const std::string& schluessel) {
         const std::vector<uint8_t> reg = n8.DateiAnfang(kRegistry, 256);
         std::string pfad;
@@ -323,8 +345,9 @@ private:
         }
         const std::vector<uint8_t> v = n8.Lesen(fenster + kVecOffset, 8);
         const std::array<uint8_t, 4> vec4 = {v[2], v[3], v[4], v[5]};   // NMI und Reset
+        const std::vector<uint8_t> cfg = n8.Lesen(rawnes_esp::kCfgBase, 8);
         const int64_t t0 = JetztMs();
-        const rawnes_esp::N8::Hash h = n8.InesHash(pfad, (uint32_t)groesse, vec4);
+        const rawnes_esp::N8::Hash h = n8.InesHash(pfad, (uint32_t)groesse, vec4, cfg);
         if (!h.gelesen) {
             ESP_LOGW(TAG, "Gestartete Datei nicht lesbar.");
             return {};
@@ -341,11 +364,12 @@ private:
     Erkannt Erkennen(rawnes_esp::N8& n8, RaClient& client, uint32_t fenster, const std::string& schluessel,
                      Spiel* aus) {
         RpAbbauen();
+        einblendung_.Leeren();
         const std::string md5 = DateiHash(n8, fenster, schluessel);
         if (md5.empty()) {
             // Ohne die Datei gibt es auf dem Geraet keinen anderen Weg zum Spiel
             // (am PC: die ROM-Sammlung). Z. B. Start ueber USB statt von der Karte.
-            basis::OsscMeldung("Game file not readable", "Start the game from the SD card");
+            Status("Game file not readable", "Start the game from the SD card");
             return Erkannt::Nein;
         }
         std::optional<long long> gid;
@@ -353,12 +377,12 @@ private:
             gid = client.ra_gameid(md5, true);
         } catch (const std::exception& e) {
             ESP_LOGW(TAG, "GameID-Abfrage fehlgeschlagen: %s", e.what());
-            basis::OsscMeldung("No connection to RA", KurzGrund(e.what()));
+            Status("No connection to RA", KurzGrund(e.what()));
             return Erkannt::SpaeterNochmal;
         }
         if (!gid) {
             ESP_LOGW(TAG, "RetroAchievements kennt diese ROM nicht.");
-            basis::OsscMeldung("Game not on RetroAchievements", "ROM " + md5.substr(0, 16));
+            Status("Game not on RetroAchievements", "ROM " + md5.substr(0, 16));
             return Erkannt::Nein;
         }
         std::optional<Json> patch;
@@ -371,16 +395,23 @@ private:
             if (!patch) vTaskDelay(pdMS_TO_TICKS(3000));
         }
         if (!patch) {
-            basis::OsscMeldung("Achievement set not loaded", "Retrying");
+            Status("Achievement set not loaded", "Retrying");
             return Erkannt::SpaeterNochmal;
         }
+        if (*gid != cache_letztes_) { cache_letztes_ = *gid; ++cache_sets_; }
         Spiel s = AusPatch(*gid, *patch);
         patch.reset();
         s.md5 = md5;
         if (s.achs.empty()) {
             ESP_LOGW(TAG, "Kein Achievement-Set zu GameID %lld.", *gid);
-            basis::OsscMeldung(s.name.empty() ? "Game has no achievements" : s.name.substr(0, 28),
-                               "No achievements yet");
+            if (rawnes_esp::FassungNichtUnterstuetzt(&s.name)) {
+                ESP_LOGW(TAG, "RetroAchievements unterstuetzt diese Fassung des Spiels nicht.");
+                Status(s.name.empty() ? "This game" : s.name.substr(0, 28), "ROM version not supported",
+                       s.name.empty() ? "MULTI-RAW" : s.name, "ROM version not supported");
+                return Erkannt::Nein;
+            }
+            Status(s.name.empty() ? "Game has no achievements" : s.name.substr(0, 28), "No achievements yet",
+                   s.name, "MULTI-RAW: no achievements yet");
             return Erkannt::Nein;
         }
         int nichtLesbar = 0;
@@ -408,11 +439,21 @@ private:
         return Erkannt::Ja;
     }
 
+    // Statusmeldung zu einem Spiel, das nicht ueberwacht wird.
+    void Status(const std::string& oben, const std::string& unten, const std::string& bild_oben = {},
+                const std::string& bild_unten = {}) {
+        basis::OsscMeldung(oben, unten);
+        einblendung_.Status(bild_oben.empty() ? oben : bild_oben, bild_unten.empty() ? unten : bild_unten);
+    }
+
     void SpielMelden(const Spiel& s) {
         int n = 0;
         for (const Ach& a : s.achs) n += a.erledigt ? 1 : 0;
         ESP_LOGI(TAG, "%d davon sind schon freigeschaltet.", n);
         basis::OsscMeldung(s.name, std::to_string(s.achs.size()) + " achievements, " + std::to_string(n) + " unlocked");
+        // nur der neueste Stand
+        const std::string stand = std::to_string(n) + "/" + std::to_string(s.achs.size()) + " unlocked";
+        einblendung_.Spielstart(s.name, stand);
         ListeMelden(s);
     }
 
@@ -453,7 +494,7 @@ private:
         return 0;
     }
     static uint32_t RC_CCONV RpLesen(uint32_t adresse, uint32_t anzahl, void* ud) {
-        const rawsnes::RamMap* ram = static_cast<const rawsnes::RamMap*>(ud);
+        const rawnes::RamMap* ram = static_cast<const rawnes::RamMap*>(ud);
         uint32_t w = 0;
         for (uint32_t i = 0; i < anzahl && i < 4; ++i) {
             const auto it = ram->find(adresse + i);
@@ -489,77 +530,55 @@ private:
         rp_ = nullptr;
     }
 
-    std::string RpText(const rawsnes::RamMap& ram) {
+    std::string RpText(const rawnes::RamMap& ram) {
         if (!rp_) return {};
         char t[256] = {};
-        rc_runtime_get_richpresence(rp_, t, sizeof(t), RpLesen, const_cast<rawsnes::RamMap*>(&ram), nullptr);
+        rc_runtime_get_richpresence(rp_, t, sizeof(t), RpLesen, const_cast<rawnes::RamMap*>(&ram), nullptr);
         return t;
     }
 
-    static bool SchonFrei(const std::string& f) { return f.find("already has") != std::string::npos; }
-
     void Buchen(const Spiel& s, const Ach& a) {
-        std::string f;
-        const bool ok = sitzung_.Freischalten((uint32_t)a.id, s.md5, false, &f);
-        if (ok || SchonFrei(f)) {
-            ESP_LOGI(TAG, ">>> ACHIEVEMENT: %s (%d Punkte) -- gebucht <<<", a.titel.c_str(), a.punkte);
-        } else {
-            offene_.push_back({a.id, s.md5});
-            ESP_LOGW(TAG, ">>> ACHIEVEMENT: %s -- Buchung fehlgeschlagen (%s), %d offen <<<", a.titel.c_str(),
-                     f.c_str(), (int)offene_.size());
-            led::zeige(led::Zustand::Nacharbeit);
-            basis::OsscMeldung("Unlock not sent to RA yet", KurzGrund(f));
-        }
-    }
-
-    // Zusammenhaengende Stuecke des Snoop-Fensters fuer die gebrauchten Adressen.
-    struct Stueck {
-        uint32_t stelle = 0, laenge = 0;
-        std::vector<uint32_t> adressen;   // NES-Adresse je Byte, 0xFFFFFFFF = Luecke
-    };
-    static std::vector<Stueck> Leseplan(const std::vector<uint32_t>& adressen) {
-        std::map<uint32_t, uint32_t> nachStelle;   // Snoop-Stelle -> NES-Adresse
-        for (uint32_t a : adressen)
-            if (auto s = SnoopStelle(a)) nachStelle[*s] = a;
-        std::vector<Stueck> plan;
-        for (const auto& kv : nachStelle) {
-            if (plan.empty() || kv.first > plan.back().stelle + plan.back().laenge + 32) {
-                plan.push_back({kv.first, 0, {}});
-            }
-            Stueck& st = plan.back();
-            while (st.stelle + st.laenge < kv.first) {
-                st.adressen.push_back(0xFFFFFFFF);
-                ++st.laenge;
-            }
-            st.adressen.push_back(kv.second);
-            ++st.laenge;
-        }
-        return plan;
+        basis::Buchung b;
+        b.werkzeug = basis::kModulRawNes;
+        b.tag = TAG;
+        b.id = (uint32_t)a.id;
+        b.hash = s.md5;
+        b.titel = a.titel;
+        b.punkte = a.punkte;
+        basis::Buchen(std::move(b));
     }
 
     // Kehrt zurueck, wenn das Spiel verlassen, gewechselt oder neu geladen wurde.
-    void Ueberwachen(rawnes_esp::N8& n8, Spiel& s, uint32_t fenster, int buildErwartet, const std::string& schluessel) {
+    void Ueberwachen(rawnes_esp::N8& n8, Spiel& s, uint32_t fenster, int buildErwartet, std::string schluessel) {
         std::vector<uint32_t> alle;
         for (const Ach& a : s.achs)
             if (a.lesbar) alle.insert(alle.end(), a.noetig.begin(), a.noetig.end());
         alle.insert(alle.end(), rp_adressen_.begin(), rp_adressen_.end());
         std::vector<Stueck> plan = Leseplan(alle);
+        std::set<uint32_t> ziele;
         ESP_LOGI(TAG, "%d Adressen, %d Abfrage(n) je Durchgang.", (int)alle.size(), (int)plan.size());
 
-        std::deque<rawsnes::RamMap> warte;   // Abfragefilter
-        rawsnes::RamMap prev;
+        std::deque<rawnes::RamMap> warte;   // Abfragefilter wie core/Plausibel
+        rawnes::RamMap prev;
         bool prevDa = false;
         std::set<uint32_t> bestaetigt;
         bool warm = false;
         int64_t warmSeit = -1;
+        int64_t startZeit = spiel_seit_;
+        bool scharf = false;
         int64_t infoZeit = JetztMs();
-        int unplausibel = 0, nachbuchTakt = 0;
-        int64_t ping_zuletzt = JetztMs();
+        int unplausibel = 0;
+        // Erstes Lebenszeichen mit Rich Presence nach 30 s, danach alle 2 Minuten.
+        int64_t ping_zuletzt = JetztMs() - 90000;
         int resetZaehler = -1;
-        led::zeige(offene_.empty() ? led::Zustand::Bereit : led::Zustand::Nacharbeit);
+        einblendung_.Vorbereiten(n8, fenster);
+        bool offen = basis::BuchungenOffen(basis::kModulRawNes) > 0;
+        led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
 
         auto Zuruecksetzen = [&]() {
             for (Ach& a : s.achs) a.rt->reset();
+            startZeit = JetztMs();
+            scharf = false;
             warte.clear();
             prevDa = false;
             bestaetigt.clear();
@@ -568,7 +587,7 @@ private:
         };
 
         while (!Weg()) {
-            rawsnes::RamMap ram;
+            rawnes::RamMap ram;
             int build = -1;
             try {
                 // Build-Kennung und Reset-Zaehler (0x0810, 0x0811)
@@ -584,23 +603,16 @@ private:
                     for (uint32_t i = 0; i < st.laenge && i < d.size(); ++i)
                         if (st.adressen[i] != 0xFFFFFFFF) ram[st.adressen[i]] = d[i];
                 }
-                // Zweiter Schritt fuer AddAddress-Zeiger
-                std::set<uint32_t> ziele;
-                for (const Ach& a : s.achs)
-                    if (!a.erledigt && a.lesbar) a.rt->zielAdressen(ram, ziele);
-                std::vector<uint32_t> fehlend;
-                for (uint32_t z : ziele)
-                    if (!ram.count(z) && SnoopStelle(z)) fehlend.push_back(z);
-                for (const Stueck& st : Leseplan(fehlend)) {
-                    const std::vector<uint8_t> d = n8.Lesen(fenster + st.stelle, st.laenge);
-                    for (uint32_t i = 0; i < st.laenge && i < d.size(); ++i)
-                        if (st.adressen[i] != 0xFFFFFFFF) ram[st.adressen[i]] = d[i];
-                }
+                nes::SpiegelErgaenzen(alle, ram);
                 // Spielwechsel: andere Sprungadressen
                 if (JetztMs() - infoZeit >= kInfoAbstandMs && build == buildErwartet) {
                     infoZeit = JetztMs();
                     const std::vector<uint8_t> v = n8.Lesen(fenster + kVecOffset, 8);
-                    if (Hex(v.data() + 2, 6) != schluessel) {
+                    const std::string jetzt_da = Hex(v.data() + 2, 6);
+                    if (rawnes_esp::KennungErgaenzt(schluessel, jetzt_da)) {
+                        ESP_LOGI(TAG, "Sprungadressen vollstaendig: [%s].", jetzt_da.c_str());
+                        schluessel = jetzt_da;
+                    } else if (jetzt_da != schluessel) {
                         ESP_LOGI(TAG, "Anderes Spiel.");
                         return;
                     }
@@ -616,7 +628,8 @@ private:
                 if (++unplausibel == 1)
                     ESP_LOGW(TAG, "Unplausible Werte (%s) -- nicht ausgewertet. Konsole aus oder Spiel verlassen?",
                              grund.c_str());
-                if (unplausibel >= kUnplausibelStopp) {
+                if (unplausibel == kUnplausibelStopp && grund == "00") Zuruecksetzen();
+                if (rawnes_esp::SpielVerlassen(grund, unplausibel, kUnplausibelStopp)) {
                     ESP_LOGI(TAG, "Kein Spiel mehr erkannt.");
                     return;
                 }
@@ -643,42 +656,60 @@ private:
                     if (warmSeit < 0) warmSeit = JetztMs();
                     else if (JetztMs() - warmSeit >= kWarmMs) {
                         warm = true;
-                        ESP_LOGI(TAG, "Spiel laeuft (%d Adressen aktiv) -- alle Achievements scharf.",
-                                 (int)bestaetigt.size());
+                        ESP_LOGI(TAG, "Spiel laeuft (%d Adressen aktiv).", (int)bestaetigt.size());
                     }
                 } else {
                     warmSeit = -1;
                 }
             }
-            if (prevDa) {
+            if (!scharf && prevDa && rawnes_esp::Scharf(startZeit, JetztMs())) {
+                scharf = true;
+                ESP_LOGI(TAG, "Alle Achievements scharf, %lld ms nach dem Spielstart.", JetztMs() - startZeit);
+            }
+            if (scharf && prevDa) {
+                // Ziele von Verweisen (AddAddress) stehen erst zur Laufzeit fest:
+                // was eine Bedingung vermisst, wird ab der naechsten Abfrage gelesen.
+                std::set<uint32_t> neueZiele;
                 for (Ach& a : s.achs) {
                     if (a.erledigt || !a.lesbar || a.rt->unsupported()) continue;
-                    const bool frei =
-                        warm || std::includes(bestaetigt.begin(), bestaetigt.end(), a.noetig.begin(), a.noetig.end());
-                    if (!frei) continue;
-                    if (a.rt->update(ram, &prev)) {
+                    const bool ausgeloest = a.rt->update(ram, &prev);
+                    for (uint32_t z : a.rt->fehlende())
+                        if (SnoopStelle(z) && !ziele.count(z)) neueZiele.insert(z);
+                    if (ausgeloest) {
                         a.erledigt = true;
                         led::feier();
                         basis::OsscZeigen(a.titel, a.beschreibung, a.punkte);
+                        einblendung_.Zeigen(a.titel, "Achievement unlocked - " + std::to_string(a.punkte) +
+                                                   (a.punkte == 1 ? " point" : a.punkte < 100 ? " points" : " pts"), 260);
+                        try {
+                            einblendung_.Pflegen(n8, fenster, build, warm);
+                        } catch (const std::exception&) {
+                        }
                         Buchen(s, a);
                         ListeMelden(s);
                     }
                 }
+                if (!neueZiele.empty()) {
+                    ziele.insert(neueZiele.begin(), neueZiele.end());
+                    alle.insert(alle.end(), neueZiele.begin(), neueZiele.end());
+                    plan = Leseplan(alle);
+                    ESP_LOGI(TAG, "%d Verweisziele dazu, %d Abfrage(n) je Durchgang.", (int)neueZiele.size(), (int)plan.size());
+                }
+            }
+            try {
+                einblendung_.Pflegen(n8, fenster, build, warm);
+            } catch (const std::exception& e) {
+                ESP_LOGW(TAG, "Einblendung nicht gesendet: %s", e.what());
             }
             if (rp_) rc_runtime_do_frame(rp_, RpEreignis, RpLesen, &ram, nullptr);
             prev = ram;
             prevDa = true;
 
-            // Offene Buchungen etwa alle 10 s erneut, bis der Server annimmt.
-            if (!offene_.empty() && ++nachbuchTakt >= 200) {
-                nachbuchTakt = 0;
-                std::string f;
-                const auto b = offene_.front();
-                if (sitzung_.Freischalten((uint32_t)b.first, b.second, false, &f) || SchonFrei(f)) {
-                    offene_.erase(offene_.begin());
-                    ESP_LOGI(TAG, "Nachgebucht: %lld (%d noch offen).", b.first, (int)offene_.size());
-                    if (offene_.empty()) led::zeige(led::Zustand::Bereit);
-                }
+            // Gebucht wird im Hintergrund; hier nur die Anzeige.
+            if (const int n = basis::BuchungenOffen(basis::kModulRawNes); (n > 0) != offen) {
+                offen = n > 0;
+                led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
+                if (offen) einblendung_.Zeigen("Unlock not sent to RA yet", "Will retry", 200);
             }
             const int64_t jetzt = JetztMs();
             if (sitzung_offen_ && jetzt - sitzung_versuch_ >= 15000) {
@@ -687,23 +718,30 @@ private:
                 } else if (!sitzung_hinweis_ && jetzt - sitzung_seit_ >= 120000) {
                     sitzung_hinweis_ = true;
                     basis::OsscMeldung("RetroAchievements not reachable", "Still trying in the background");
+                    einblendung_.Zeigen("RetroAchievements not reachable", "Still trying in the background", 200);
                 }
             }
             if (!sitzung_offen_ && jetzt - ping_zuletzt >= 120000) {
                 ping_zuletzt = jetzt;
                 const std::string rp = RpText(ram);
                 ESP_LOGI(TAG, "Lebenszeichen an RA: \"%s\"", rp.c_str());
-                if (!sitzung_.Ping((uint32_t)s.gid, s.md5, false, rp)) ESP_LOGW(TAG, "Lebenszeichen an RA fehlgeschlagen.");
+                basis::LebenszeichenSenden({TAG, (uint32_t)s.gid, s.md5, rp});
             }
             vTaskDelay(pdMS_TO_TICKS(50));
         }
     }
 
+    rawnes_esp::Einblendung einblendung_;
+    int64_t spiel_seit_ = 0;
+    std::unique_ptr<RaCache> cache_;
+    int cache_sets_ = 0;
+    int64_t cache_seit_ = 0;
+    long long cache_letztes_ = 0;
+
     basis::NeuesGeraet geraet_;
     Anmeldung anmeldung_;
     basis::Leitung leitung_;
     volatile bool laeuft_ = false;
-    std::vector<std::pair<long long, std::string>> offene_;   // Achievement, ROM-Hash
     std::map<std::string, std::string> hashes_;               // Pfad|Sprungadressen -> Hash
     core::RaClient sitzung_;
     bool sitzung_offen_ = false;

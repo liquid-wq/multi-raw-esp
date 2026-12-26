@@ -19,9 +19,11 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "basis/buchung.h"
 #include "basis/led_rgb.h"
 #include "basis/leitung.h"
 #include "basis/ossc.h"
+#include "basis/popup_wahl.h"
 #include "core/ra.h"
 #include "ed_usb.h"
 #include "groessenwahl.h"
@@ -64,6 +66,7 @@ public:
         geraet_ = g;
         anmeldung_ = a;
         laeuft_ = true;
+        basis::BuchungAnmelden(a.benutzer, a.token);
         // 32 KByte wie der Haupttask: TLS und Ausnahmen.
         if (xTaskCreatePinnedToCore(&MegaRaw::Aufgabe, "megaraw", 32768, this, 5, nullptr,
                                     1) != pdPASS) {
@@ -363,40 +366,16 @@ private:
         basis::OsscListe(g.name, l);
     }
 
-    // Hat der Nutzer es schon (z. B. weil der Freischaltstand beim Start nicht
-    // kam), ist die Buchung erledigt und nicht fehlgeschlagen.
-    static bool SchonFrei(const std::string& f) {
-        return f.find("already has") != std::string::npos;
-    }
-
-    // Antwort des Servers (kein Netzfehler): wiederholen hilft dann meist nicht.
-    static bool Abgelehnt(const std::string& f) {
-        return f.find("Verbindung fehlgeschlagen") == std::string::npos &&
-               f.find("HTTP 5") == std::string::npos && f.find("HTTP 429") == std::string::npos;
-    }
-
-    // Kurzer Grund fuer die Bildzeile (28 Zeichen)
-    static std::string KurzGrund(const std::string& f) {
-        const size_t p = f.find("ESP_ERR_");
-        return (p != std::string::npos ? f.substr(p + 8) : f).substr(0, 28);
-    }
-
-    void Buchen(AchievementInfo& ac) {
-        std::string f;
-        const bool ok = sitzung_.Freischalten((uint32_t)ac.id, spiel_hash_, false, &f);
-        if (!ok && SchonFrei(f)) {
-            ESP_LOGI(TAG, ">>> ACHIEVEMENT: %s -- war schon freigeschaltet <<<", ac.title.c_str());
-        } else if (ok) {
-            ESP_LOGI(TAG, ">>> ACHIEVEMENT: %s (%d Punkte) -- gebucht <<<", ac.title.c_str(),
-                     ac.points);
-        } else {
-            offene_.push_back({ac.id, spiel_hash_});
-            versuche_[ac.id] = 1;
-            ESP_LOGW(TAG, ">>> ACHIEVEMENT: %s (%d Punkte) -- Buchung fehlgeschlagen (%s), %d offen <<<",
-                     ac.title.c_str(), ac.points, f.c_str(), (int)offene_.size());
-            led::zeige(led::Zustand::Nacharbeit);
-            basis::OsscMeldung("Unlock not sent to RA yet", KurzGrund(f));
-        }
+    void Buchen(const AchievementInfo& ac) {
+        basis::Buchung b;
+        b.werkzeug = basis::kModulMegaRaw;
+        b.tag = TAG;
+        b.id = (uint32_t)ac.id;
+        b.hash = spiel_hash_;
+        b.titel = ac.title;
+        b.punkte = ac.points;
+        b.aufgeben = true;
+        basis::Buchen(std::move(b));
     }
 
     // Wartet, bis das Kopierprogramm-Steuerbyte (B00D) den gewuenschten Stand
@@ -592,14 +571,15 @@ private:
         std::vector<uint32_t> addrs;
         addrs.reserve(g.addr_map.size());
         for (const auto& kv : g.addr_map) addrs.push_back(kv.first);
-        std::vector<const Auswerter::Bedingungen*> bedingungen;
-        for (const auto& ac : g.achievements) bedingungen.push_back(&ac.rt->gruppen());
-        Auswerter auswerter(addrs, bedingungen);
+        std::vector<AchievementRuntime*> laufzeiten;
+        for (const auto& ac : g.achievements) laufzeiten.push_back(ac.rt.get());
+        Auswerter auswerter(addrs, laufzeiten);
         const auto build=snoop.build();
         Bildpuffer ring;
         zusatz::Steuerung popup;
         popup.log=[](const std::string& msg){ ESP_LOGI(TAG,"%s",msg.c_str()); };
-        led::zeige(offene_.empty() ? led::Zustand::Bereit : led::Zustand::Nacharbeit);
+        bool offen = basis::BuchungenOffen(basis::kModulMegaRaw) > 0;
+        led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
         ESP_LOGI(TAG,"%u Adressen in %u Bloecken",unsigned(addrs.size()),
                  unsigned(hookcopy::bloecke(hookcopy::offsets(addrs)).size()));
         const char* geraet=build>=132 ? (snoop.readReg(0xB003,1).at(0)==1 ? "CORE" : "PRO") : "unbekannt";
@@ -623,9 +603,10 @@ private:
         bool testNtsc = basis::TestregionNtsc();
         if (testNtsc) protokoll("Testregion NTSC: RA FFF9 Bit6 vor Auswertung geloescht.");
         TickType_t statistik=xTaskGetTickCount();
-        int pruef_takt = 0, nachbuch_takt = 0;
+        unsigned zaehlerGeloescht=0;
+        int pruef_takt = 0;
         TickType_t ping_zuletzt = xTaskGetTickCount();
-        led::zeige(offene_.empty() ? led::Zustand::Bereit : led::Zustand::Nacharbeit);
+        led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
 
         while (!Weg()) {
             if (snoop.menuActive()) {
@@ -644,23 +625,23 @@ private:
                     protokoll(testNtsc ? "Testregion NTSC aktiv" : "Testregion Original aktiv");
                 }
                 TestregionAnwenden(werte.data(), regionsPlatz, testNtsc);
-                if(auswerter.beginne(werte.data())){
-                    for(size_t i=0;i<g.achievements.size();++i){
-                        auto& ac=g.achievements[i];
-                        if(ac.triggered || ac.unsupported) continue;
-                        if(auswerter.pruefe(i)){
-                            ac.triggered=true;
-                            ausgeloest=true;
-                            ESP_LOGI(TAG,"Ausgeloest [%lld] %s",ac.id,ac.title.c_str());
+                auswerter.beginne(werte.data());
+                for(size_t i=0;i<g.achievements.size();++i){
+                    auto& ac=g.achievements[i];
+                    if(ac.triggered || ac.unsupported) continue;
+                    if(auswerter.pruefe(i)){
+                        ac.triggered=true;
+                        ausgeloest=true;
+                        ESP_LOGI(TAG,"Ausgeloest [%lld] %s",ac.id,ac.title.c_str());
+                        // Ob hier oder ueber das OSSC, waehlt der Nutzer.
+                        if (basis::PopupImSpiel(basis::PopupWahl(basis::kModulMegaRaw), basis::OsscDa()))
                             popup.freigeschaltet(ac.title);
-                            led::feier();
-                            basis::OsscZeigen(ac.title,ac.desc,ac.points);
-                            Buchen(ac);
-                            ListeMelden(g);
-                        }
+                        led::feier();
+                        basis::OsscZeigen(ac.title,ac.desc,ac.points);
+                        Buchen(ac);
+                        ListeMelden(g);
                     }
                 }
-                auswerter.beende();
                 if (!ausgeloest) {
                     const uint32_t us = (uint32_t)(esp_timer_get_time() - rechenStart);
                     ++rechenBilder;
@@ -669,8 +650,14 @@ private:
                 }
             };
             if(ring.p.ring){
-                ring.lesen(snoop,esp_timer_get_time()/1000,[&](const Bytes& bild,bool luecke){
-                    if(luecke) auswerter.trefferLoeschen();
+                ring.lesen(snoop,esp_timer_get_time()/1000,[&](const Bytes& bild,int fehlend){
+                    // Fehlen viele Bilder, kann darin eine Ruecksetzbedingung
+                    // gegolten haben. Die wenigen, die beim Zeichnen des
+                    // Popups ausfallen, loeschen die Trefferzaehler nicht.
+                    if(fehlend>Bildpuffer::kKurzeLuecke){
+                        auswerter.trefferLoeschen();
+                        ++zaehlerGeloescht;
+                    }
                     for(size_t i=0;i<lage.size();++i) werte[i]=bild.at(lage[i]);
                     auswerten();
                 });
@@ -680,6 +667,9 @@ private:
                              ring.gut,ring.verworfen,ring.alt,ring.kurz,ring.falsch,ring.stapel,ring.gesperrt);
                     ESP_LOGI(TAG,"Auswertung: %u us je Bild, laengste %u us",
                              unsigned(rechenBilder?rechenSumme/rechenBilder:0),unsigned(rechenMax));
+                    ESP_LOGI(TAG,"Pausen: laengste %u ms, Trefferzaehler geloescht: %u",
+                             unsigned(ring.pauseMax),zaehlerGeloescht);
+                    ring.pauseMax=0;
                     rechenBilder=rechenMax=0; rechenSumme=0;
                 }
             }else{
@@ -703,30 +693,10 @@ private:
                     return;
                 }
             }
-            // Offene Buchungen etwa alle 10 s erneut, bis der Server annimmt.
-            if (!offene_.empty() && ++nachbuch_takt >= 250) {
-                nachbuch_takt = 0;
-                const long long id = offene_.front().first;
-                std::string f;
-                const bool ok = sitzung_.Freischalten((uint32_t)id, offene_.front().second, false, &f);
-                const int n = ++versuche_[id];
-                bool weg = false;
-                if (ok || SchonFrei(f)) {
-                    ESP_LOGI(TAG, "Nachgebucht: %lld.", id);
-                    weg = true;
-                } else if (Abgelehnt(f) && n >= 5) {
-                    // Der Server lehnt dauerhaft ab: nicht endlos weiter versuchen.
-                    ESP_LOGE(TAG, "RA lehnt %lld ab (%s), gebe nach %d Versuchen auf.", id, f.c_str(), n);
-                    basis::OsscMeldung("RA rejected the unlock", KurzGrund(f));
-                    weg = true;
-                } else {
-                    ESP_LOGW(TAG, "Nachbuchen %lld fehlgeschlagen (Versuch %d): %s", id, n, f.c_str());
-                }
-                if (weg) {
-                    offene_.erase(offene_.begin());
-                    versuche_.erase(id);
-                    if (offene_.empty()) led::zeige(led::Zustand::Bereit);
-                }
+            // Gebucht wird im Hintergrund; hier nur die Anzeige am Board.
+            if (const int n = basis::BuchungenOffen(basis::kModulMegaRaw); (n > 0) != offen) {
+                offen = n > 0;
+                led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
             }
             // Lebenszeichen alle 2 Minuten, wie RetroArch: sonst endet die
             // Anzeige "spielt gerade" auf der RA-Seite.
@@ -747,7 +717,7 @@ private:
                          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                          (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-                if (!sitzung_.Ping(spiel_id_, spiel_hash_, false)) ESP_LOGW(TAG, "Lebenszeichen an RA fehlgeschlagen.");
+                basis::LebenszeichenSenden({TAG, spiel_id_, spiel_hash_, std::string()});
             }
             vTaskDelay(pdMS_TO_TICKS(ring.p.ring ? 8 : 16));
         }
@@ -757,11 +727,7 @@ private:
     Anmeldung anmeldung_;
     basis::Leitung leitung_;
     volatile bool laeuft_ = false;
-    // Bleibt ueber Spielwechsel und Abziehen hinweg bestehen.
-    // Offene Buchungen mit dem Hash des Spiels, zu dem sie gehoeren.
-    std::vector<std::pair<long long, std::string>> offene_;
-    std::map<long long, int> versuche_;   // Buchungsversuche je offenem Achievement
-    // Sitzung und Lebenszeichen ueber rcheevos (core/ra.h).
+    // Sitzung ueber rcheevos (core/ra.h).
     core::RaClient sitzung_;
     uint32_t spiel_id_ = 0;
     std::string spiel_hash_;

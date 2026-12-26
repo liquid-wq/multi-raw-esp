@@ -7,6 +7,7 @@
 #include <cstring>
 #include <sstream>
 #include <iomanip>
+#include <memory>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -78,8 +79,11 @@ std::string ra_build_url(const std::map<std::string, std::string>& params) {
     return std::string("https://") + RA_HOST + "/dorequest.php?" + ra_urlencode(params);
 }
 
-RequestFn make_esp_request_fn() {
-    return [](const std::map<std::string, std::string>& params) -> Json {
+RequestFn make_esp_request_fn(bool weiterbenutzen) {
+    // Offene Verbindung der letzten Anfrage, leer = keine.
+    auto offen = std::make_shared<std::unique_ptr<esp_http_client, decltype(&esp_http_client_cleanup)>>(
+        nullptr, esp_http_client_cleanup);
+    return [weiterbenutzen, offen](const std::map<std::string, std::string>& params) -> Json {
         std::string url = ra_build_url(params);
         HttpCtx ctx;
         // Platz vorab holen. Die Antwort auf ra_patch ist gross (ganzes
@@ -102,11 +106,22 @@ RequestFn make_esp_request_fn() {
         config.buffer_size = 4096;
         config.keep_alive_enable = false;
 
-        esp_http_client_handle_t client = esp_http_client_init(&config);
-        if (client == nullptr) {
-            throw std::runtime_error("esp_http_client_init fehlgeschlagen");
+        auto neu = [&config]() {
+            esp_http_client_handle_t c = esp_http_client_init(&config);
+            if (c == nullptr) {
+                throw std::runtime_error("esp_http_client_init fehlgeschlagen");
+            }
+            esp_http_client_set_header(c, "User-Agent", RA_USER_AGENT);
+            return c;
+        };
+        esp_http_client_handle_t client = offen->release();
+        const bool alt = client != nullptr;
+        if (alt) {
+            esp_http_client_set_url(client, url.c_str());
+            esp_http_client_set_user_data(client, &ctx);
+        } else {
+            client = neu();
         }
-        esp_http_client_set_header(client, "User-Agent", RA_USER_AGENT);
 
         // Protokoll: welche Anfrage, wie lange, wie viel.
         std::string art = "?";
@@ -117,6 +132,14 @@ RequestFn make_esp_request_fn() {
         TickType_t t0 = xTaskGetTickCount();
 
         esp_err_t err = esp_http_client_perform(client);
+        if (err != ESP_OK && alt) {   // Server hat sie inzwischen geschlossen: neu verbinden
+            esp_http_client_cleanup(client);
+            ctx.body.clear();
+            ctx.retry_after = -1;
+            ctx.datenPakete = 0;
+            client = neu();
+            err = esp_http_client_perform(client);
+        }
         int dauerMs = (int)pdTICKS_TO_MS(xTaskGetTickCount() - t0);
 
         if (err != ESP_OK) {
@@ -131,7 +154,12 @@ RequestFn make_esp_request_fn() {
         int status = esp_http_client_get_status_code(client);
         ESP_LOGI(TAG, "Anfrage \"%s\": HTTP %d, %u Byte in %d Stuecken, %d ms",
                  art.c_str(), status, (unsigned)ctx.body.size(), ctx.datenPakete, dauerMs);
-        esp_http_client_cleanup(client);
+        if (weiterbenutzen && art == "gameid" && status == 200) {
+            esp_http_client_set_user_data(client, nullptr);
+            offen->reset(client);
+        } else {
+            esp_http_client_cleanup(client);
+        }
 
         if (status == 429) {
             throw RateLimited(ctx.retry_after >= 0 ? ctx.retry_after : 0);

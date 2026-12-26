@@ -73,7 +73,8 @@ std::vector<uint8_t> N8::DateiAnfang(const std::string& pfad, uint32_t laenge) {
     return daten;
 }
 
-N8::Hash N8::InesHash(const std::string& pfad, uint32_t groesse, const std::array<uint8_t, 4>& vec4) {
+N8::Hash N8::InesHash(const std::string& pfad, uint32_t groesse, const std::array<uint8_t, 4>& vec4,
+                      const std::vector<uint8_t>& cfg) {
     Hash h;
     if (!Offen() || pfad.empty() || pfad.size() > 255 || groesse < 16) return h;
     leitung_.Leeren();
@@ -105,7 +106,7 @@ N8::Hash N8::InesHash(const std::string& pfad, uint32_t groesse, const std::arra
     }
     Senden(Befehl(0xCE));
     Status();
-    h.passt = pruefer.Passt();
+    h.passt = pruefer.Passt() || pruefer.PasstBeimStart(cfg);
     if (!ok || !pruefer.Ines()) return h;
     uint8_t digest[16];
     esp_rom_md5_final(digest, &md5);

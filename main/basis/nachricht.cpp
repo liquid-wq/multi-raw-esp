@@ -11,6 +11,8 @@
 #include "nvs.h"
 
 #include "basis/ossc.h"
+#include "basis/popup_wahl.h"
+#include "basis/zugang.h"
 
 namespace basis {
 namespace {
@@ -177,7 +179,7 @@ void Aufgabe(void*) {
         std::string text;
         {
             std::lock_guard<std::mutex> l(s_m);
-            if (s_start_us && !s_spiel.empty() && jetzt - s_start_us >= kNachSpielstartUs) {
+            if (s_start_us && PopupOsscErlaubt() && !s_spiel.empty() && jetzt - s_start_us >= kNachSpielstartUs) {
                 s_start_us = 0;
                 if (s_update_rest > 0) {
                     update = true;

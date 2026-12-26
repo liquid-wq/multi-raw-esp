@@ -14,6 +14,7 @@ endif()
 idf_component_register(
     SRCS
         "app_main.cpp"
+        "basis/buchung.cpp"
         "basis/geraete.cpp"
         "basis/http_esp.cpp"
         "basis/konsole.cpp"
@@ -45,6 +46,8 @@ idf_component_register(
         "megaraw/ra_network_esp.cpp"
         "rawnes/modul_rawnes.cpp"
         "rawnes/n8_esp.cpp"
+        "rawnes/ConditionEngine.cpp"
+        "auswertung/rc_adressen.c"
         "rawsnes/modul_rawsnes.cpp"
         "rawsnes/fxpak_esp.cpp"
         "rawsnes/fxpak_protokoll.cpp"
@@ -53,7 +56,7 @@ idf_component_register(
         "rawsnes/ConditionEngine.cpp"
         "dreamraw/modul_dreamraw.cpp"
         "dreamraw/core/dcprotokoll.cpp"
-    INCLUDE_DIRS "." "rawturn" "megaraw" "dreamraw"
+    INCLUDE_DIRS "." "auswertung" "rawturn" "megaraw" "dreamraw"
     REQUIRES rcheevos esp_wifi esp_netif esp_event nvs_flash esp_http_client
              esp-tls mbedtls lwip esp_driver_rmt esp_driver_gpio esp_timer
              esp_http_server esp_driver_uart espcoredump
@@ -62,14 +65,14 @@ idf_component_register(
 # Build-Kennung: hochgezaehlte Nummer (bei jeder Aenderung erhoehen) und ein
 # Fingerabdruck ueber alle Quelldateien. Im Zweifel gilt der Fingerabdruck.
 # Erscheint als erste Zeile beim Start und im Einrichtungswerkzeug.
-set(MR_BUILD 83)
+set(MR_BUILD 105)
 # Enthaltene Werkzeuge (Bits wie basis/zugang.h: MEGA 1, DREAM 2, TURN 4, SNES 8,
 # NES 16). Voreinstellung: alle.
 if(NOT DEFINED MR_MODULE_ENTHALTEN)
     set(MR_MODULE_ENTHALTEN 0x1F)
 endif()
 file(GLOB_RECURSE MR_QUELLEN CONFIGURE_DEPENDS
-     "${CMAKE_CURRENT_LIST_DIR}/*.cpp" "${CMAKE_CURRENT_LIST_DIR}/*.h")
+     "${CMAKE_CURRENT_LIST_DIR}/*.cpp" "${CMAKE_CURRENT_LIST_DIR}/*.c" "${CMAKE_CURRENT_LIST_DIR}/*.h")
 if(DEFINED MR_ZUSATZ_DATEI)
     list(APPEND MR_QUELLEN "${MR_ZUSATZ}")
 endif()

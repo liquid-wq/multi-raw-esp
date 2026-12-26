@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MULTI-RAW ESP — RetroAchievements on real consoles, wireless and without a PC</title>
 <meta name="author" content="Liqui">
-<meta name="description" content="MULTI-RAW ESP moves the RAW tools into a small ESP32 board. It talks to your console's cartridge or adapter, to RetroAchievements over your WiFi and to the OSSC. Your PC can stay off. For Mega Drive, Dreamcast, SNES and Saturn.">
-<link rel="canonical" href="https://liquid-wq.github.io/multi-raw-esp/">
+<meta name="description" content="MULTI-RAW ESP moves the RAW tools into a small ESP32 board. It talks to your console's cartridge or adapter, to RetroAchievements over your WiFi and to the OSSC. Your PC can stay off. For Mega Drive, Dreamcast, NES, SNES and Saturn.">
+<link rel="canonical" href="https://raw-tools.de/multi-raw-esp/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Liqui">
 <meta property="og:title" content="MULTI-RAW ESP">
 <meta property="og:description" content="RetroAchievements on real consoles, wireless and without a PC.">
-<meta property="og:url" content="https://liquid-wq.github.io/multi-raw-esp/">
+<meta property="og:url" content="https://raw-tools.de/multi-raw-esp/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Press+Start+2P&display=swap" rel="stylesheet"><style>
@@ -124,6 +124,7 @@ section p b,li b{color:var(--ink);font-weight:500}
 .tool p{position:relative;font-size:14px;margin:0}
 .tool--md{--farbe:var(--md);--glow:rgba(255,180,84,.12)}
 .tool--dc{--farbe:#ff8a3d;--glow:rgba(255,138,61,.12)}
+.tool--nes{--farbe:var(--nes);--glow:rgba(56,224,123,.12)}
 .tool--snes{--farbe:var(--snes);--glow:rgba(180,156,255,.12)}
 .tool--sat{--farbe:var(--sat);--glow:rgba(92,200,255,.12)}
 .more{margin-top:16px;font-size:14px}
@@ -249,6 +250,7 @@ footer p{max-width:64ch;margin:0 auto 12px}
       <b>Your PC can stay off.</b></p>
       <p>With an OSSC running <a href="https://liquid-wq.github.io/raw-beam/">RAW-BEAM</a>,
       popups and your achievement list appear right in your TV picture.</p>
+      <p>On the NES, popups also appear without an OSSC, directly in the picture of the console.</p>
     </section>
 
     <section>
@@ -261,6 +263,10 @@ footer p{max-width:64ch;margin:0 auto 12px}
         <div class="tool tool--dc">
           <h3>DREAM-RAW</h3>
           <p>Dreamcast with a GDEMU and a Coder's Cable</p>
+        </div>
+        <div class="tool tool--nes">
+          <h3>RAW-NES</h3>
+          <p>NES with an EverDrive N8 PRO</p>
         </div>
         <div class="tool tool--snes">
           <h3>RAW-SNES</h3>
@@ -296,6 +302,12 @@ footer p{max-width:64ch;margin:0 auto 12px}
         <figure class="shot">
           <img src="https://liquid-wq.github.io/raw-beam/img/ossc-verkabelt.jpg" alt="The five jumper wires plugged into the JTAG port of the OSSC" width="800" height="1029">
           <figcaption>The other end on the OSSC's JTAG port. The OSSC itself stays untouched.</figcaption>
+        </figure>
+      </div>
+      <div class="shots">
+        <figure class="shot">
+          <a href="https://liquid-wq.github.io/raw-beam/img/wiring.png" style="border:0"><img src="https://liquid-wq.github.io/raw-beam/img/wiring.png" alt="Wiring plan: OSSC JTAG pin 1 to ESP pin 4, pin 3 to 5, pin 5 to 6, pin 9 to 7, pin 10 to GND. Pin 4 of the OSSC stays empty." width="1800" height="1500"></a>
+          <figcaption>Five wires from the board to the OSSC's JTAG port.</figcaption>
         </figure>
       </div>
     </section>
@@ -336,8 +348,8 @@ footer p{max-width:64ch;margin:0 auto 12px}
       </div>
       <div>
         <h3>Your tools stay</h3>
-        <p>MEGA-RAW, DREAM-RAW, RAW-SNES and RAW-TURN stay available for the PC. MULTI-RAW
-        ESP is the wireless alternative.</p>
+        <p>MEGA-RAW, DREAM-RAW, RAW-NES, RAW-SNES and RAW-TURN stay available for the PC.
+        MULTI-RAW ESP is the wireless alternative.</p>
       </div>
     </div>
 

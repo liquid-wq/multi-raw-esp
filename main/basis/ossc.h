@@ -26,6 +26,9 @@ struct OsscEintrag {
 // BACK schliesst. Leerer Name = kein Spiel (OK zeigt dann nichts).
 void OsscListe(const std::string& spiel, const std::vector<OsscEintrag>& eintraege);
 
+// Haengt ein OSSC mit passender Firmware am Board? (letzte Abfrage)
+bool OsscDa();
+
 // Startet die Sendeaufgabe und prueft einmal, ob ein OSSC erreichbar ist.
 void OsscStarten();
 
@@ -40,5 +43,9 @@ void OsscFortschritt(int prozent, const std::string& schritt);
 // Statusmeldung; stehend = bleibt, bis die naechste Meldung kommt (z. B. Warten
 // auf ein Geraet), sonst 5 s.
 void OsscMeldung(const std::string& zustand, const std::string& detail, bool stehend = false);
+
+// Ersetzt eine stehende Meldung durch eine kurze, die von selbst verschwindet.
+// Gilt auch, wenn Popups ueber das OSSC abgewaehlt sind.
+void OsscAbloesen(const std::string& detail);
 
 }  // namespace basis

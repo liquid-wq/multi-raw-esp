@@ -51,6 +51,16 @@ uint32_t ModuleEnthalten();
 uint32_t ModuleLaden();
 bool ModuleSpeichern(uint32_t maske);
 
+// Popup-Auswahl je Konsole (basis/popup_wahl.h). Bleibt beim Loeschen der
+// Zugangsdaten erhalten. Ohne Eintrag: automatisch.
+uint32_t PopupAlle();
+int PopupWahl(uint32_t modul_bit);
+bool PopupWahlSpeichern(int bitnr, int wahl);
+// Welches Werkzeug gerade laeuft (Bit), 0 = keins.
+void PopupKonsole(uint32_t modul_bit);
+// Duerfen Meldungen gerade ueber das OSSC erscheinen?
+bool PopupOsscErlaubt();
+
 // Nur durch die Testeinstellung der PC-Einrichtung gesetzt. Standard: aus.
 bool TestregionNtsc();
 bool TestregionSpeichern(bool ntsc);

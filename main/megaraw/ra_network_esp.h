@@ -17,4 +17,7 @@ std::string ra_build_url(const std::map<std::string, std::string>& params);
 // Component config -> mbedTLS -> Certificate Bundle), damit HTTPS gegen
 // retroachievements.org ohne manuell mitgeliefertes CA-Zertifikat
 // funktioniert.
-RequestFn make_esp_request_fn();
+//
+// weiterbenutzen: Auf "gameid" folgt gleich "patch"; die Verbindung bleibt
+// dazwischen offen. Ihr Aufbau dauert rund 3 s, die Anfrage selbst kaum etwas.
+RequestFn make_esp_request_fn(bool weiterbenutzen = false);

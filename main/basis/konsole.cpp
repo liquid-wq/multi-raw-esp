@@ -16,6 +16,8 @@
 #include "krypto.h"
 #include "led_rgb.h"
 #include "neustart.h"
+#include "ossc.h"
+#include "popup_wahl.h"
 #include "wlan.h"
 #include "zugang.h"
 
@@ -223,6 +225,17 @@ void Befehl(const std::string& zeile) {
         }
         // MODULE <installiert> <enthalten>; aeltere Werkzeuge lesen nur die erste Zahl.
         Antwort("MODULE " + std::to_string(ModuleLaden()) + " " + std::to_string(ModuleEnthalten()));
+    } else if (b == "MRPOPUP") {
+        // MRPOPUP: abfragen. MRPOPUP <Bitnummer> <Wahl>: speichern (basis/popup_wahl.h).
+        if (t.size() >= 3) {
+            const bool vorher = PopupOsscErlaubt();
+            const int bitnr = std::atoi(t[1].c_str()), wahl = std::atoi(t[2].c_str());
+            if (!PopupWahlSpeichern(bitnr, wahl)) { Antwort("FEHLER Speichern im Flash fehlgeschlagen"); return; }
+            // Eine stehende Meldung darf nach dem Abschalten nicht im Bild bleiben.
+            if (vorher && !PopupOsscErlaubt()) OsscAbloesen(wahl == kPopupAus ? "Popups off" : "Popups in the game");
+            ESP_LOGI(TAG, "Popups: Werkzeug %d, Auswahl %d.", bitnr, wahl);
+        }
+        Antwort("POPUP " + std::to_string(PopupAlle()));
     } else if (b == "MRWERKZEUGE") {
         // Namen aller bekannten Werkzeuge, fuer Einrichtungs-Installer, die sie
         // noch nicht kennen und gerade keine Online-Liste haben.

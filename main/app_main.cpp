@@ -39,6 +39,7 @@
 #include "basis/nachricht.h"
 #include "basis/neustart.h"
 #include "basis/ossc.h"
+#include "basis/popup_wahl.h"
 #include "basis/portal.h"
 #include "basis/wlan.h"
 #include "basis/zugang.h"
@@ -231,6 +232,7 @@ extern "C" void app_main(void) {
         if (aktiv && !aktiv->Laeuft()) {
             ESP_LOGI(TAG, "%s beendet.", aktiv->Name());
             aktiv = nullptr;
+            basis::PopupKonsole(0);
             led::zeige(led::Zustand::WartetAufSpiel);
             basis::OsscMeldung("MULTI-RAW ESP ready", "Waiting for a device", true);
         }
@@ -265,7 +267,16 @@ extern "C" void app_main(void) {
                                "Install it with the MULTI-RAW setup on your PC", true);
             continue;
         }
+        // Ab hier gilt die Popup-Auswahl dieser Konsole.
+        const uint32_t bit = basis::ModulBit(m->Name());
+        const bool vorher = basis::PopupOsscErlaubt();
+        basis::PopupKonsole(bit);
+        if (vorher && !basis::PopupOsscErlaubt())
+            basis::OsscAbloesen(basis::PopupWahl(bit) == basis::kPopupAus ? "Popups off" : "Popups in the game");
         if (m->Starten(wartend, anmeldung)) aktiv = m;
-        else ESP_LOGE(TAG, "%s liess sich nicht starten.", m->Name());
+        else {
+            basis::PopupKonsole(0);
+            ESP_LOGE(TAG, "%s liess sich nicht starten.", m->Name());
+        }
     }
 }

@@ -8,7 +8,11 @@ struct Bildpuffer {
     hookcopy::Programm p;
     int zuletzt=-1, sperre=-1, fehler=0;
     uint64_t zeit=0;
-    bool luecke=false;
+    // Bis zu so vielen fehlenden Bildern (rund 0,25 s) bleiben die
+    // Trefferzaehler stehen.
+    static constexpr int kKurzeLuecke=12;
+    int luecke=0;           // fehlende Bilder seit dem letzten gueltigen
+    uint64_t pauseMax=0;    // laengster Abstand zweier Abfragen in ms
     unsigned gut=0, verworfen=0;
     unsigned alt=0,kurz=0,falsch=0,stapel=0,gesperrt=0;
 
@@ -34,8 +38,9 @@ struct Bildpuffer {
     void lesen(Mapper& m,uint64_t jetzt,Auswerten auswerten){
         stand=m.ringStatus()&127;
         const int neu=(stand+127)&127;
+        if(zuletzt>=0) pauseMax=std::max(pauseMax,jetzt-zeit);
         if(zuletzt<0 || jetzt-zeit>1500){
-            luecke |= zuletzt>=0;
+            if(zuletzt>=0) luecke+=128;   // Zaehler womoeglich uebergelaufen
             zuletzt=(neu+127)&127;
         }
         zeit=jetzt;
@@ -44,8 +49,8 @@ struct Bildpuffer {
         if(n>=p.tiefe){
             alt+=n-p.tiefe+1;
             verworfen+=n-p.tiefe+1;
+            luecke+=n-p.tiefe+1;
             n=p.tiefe-1;
-            luecke=true;
         }
         std::vector<std::vector<uint8_t>> bilder;
         for(int i=n-1;i>=0;--i)
@@ -65,11 +70,11 @@ struct Bildpuffer {
                 else if((b[p.pruefPos]*256+b[p.pruefPos+1])!=hookcopy::kPruefwert)++falsch;
                 else ++stapel;
                 ++verworfen;
-                luecke=true;
+                ++luecke;
                 continue;
             }
             auswerten(b,luecke);
-            luecke=false;
+            luecke=0;
             ++gut;
         }
     }

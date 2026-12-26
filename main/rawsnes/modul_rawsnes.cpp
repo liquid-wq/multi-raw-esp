@@ -26,8 +26,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "basis/buchung.h"
 #include "basis/led_rgb.h"
 #include "basis/ossc.h"
+#include "basis/zugang.h"
 #include "basis/leitung.h"
 #include "core/ra.h"
 #include "rc_runtime.h"
@@ -57,6 +59,7 @@ struct Ach {
     int punkte = 0;
     std::unique_ptr<rawsnes::AchievementRuntime> rt;
     std::set<uint32_t> noetig;
+    bool lesbar = true;     // alle Adressen ueber USB erreichbar
     bool erledigt = false;
 };
 
@@ -104,7 +107,10 @@ Spiel AusPatch(long long gid, const Json& patch) {
         if (const Json* p = a.find("Points"); p && p->type() == Json::Type::Int) x.punkte = (int)p->as_int();
         const std::string mem = str("MemAddr");
         x.rt = std::make_unique<rawsnes::AchievementRuntime>(mem);
-        for (uint32_t adr : rawsnes::collectAddresses({{std::to_string(x.id), mem}})) x.noetig.insert(adr);
+        for (uint32_t adr : rawsnes::collectAddresses({{std::to_string(x.id), mem}})) {
+            x.noetig.insert(adr);
+            if (!snes::RaLesbar(adr)) x.lesbar = false;
+        }
         s.achs.push_back(std::move(x));
     }
     return s;
@@ -123,6 +129,7 @@ public:
         geraet_ = g;
         anmeldung_ = a;
         laeuft_ = true;
+        basis::BuchungAnmelden(a.benutzer, a.token);
         // Wie MEGA-RAW: TLS und Ausnahmen brauchen Platz.
         if (xTaskCreatePinnedToCore(&RawSnes::Aufgabe, "rawsnes", 32768, this, 5, nullptr, 1) != pdPASS) {
             laeuft_ = false;
@@ -251,7 +258,7 @@ private:
             hashes_[schluessel] = md5;
         }
 
-        // Netzfehler sind kein "unbekannt": bald erneut versuchen und melden.
+        // Netzfehler sind kein "unbekannt": bald erneut versuchen und ehrlich melden.
         std::optional<long long> gid;
         try {
             gid = client.ra_gameid(md5, true);
@@ -289,7 +296,7 @@ private:
             return Erkannt::Nein;
         }
         int nichtLesbar = 0;
-        for (const Ach& a : s.achs) if (a.rt->unsupported()) ++nichtLesbar;
+        for (const Ach& a : s.achs) if (a.rt->unsupported() || !a.lesbar) ++nichtLesbar;
         ESP_LOGI(TAG, ">>> SPIEL: %s (GameID %lld), %d Achievements, %d nicht auswertbar <<<",
                  s.name.c_str(), *gid, (int)s.achs.size(), nichtLesbar);
 
@@ -410,21 +417,15 @@ private:
         return t;
     }
 
-    // Hat der Nutzer es schon, ist die Buchung erledigt und nicht fehlgeschlagen.
-    static bool SchonFrei(const std::string& f) { return f.find("already has") != std::string::npos; }
-
     void Buchen(const Spiel& s, const Ach& a) {
-        std::string f;
-        const bool ok = sitzung_.Freischalten((uint32_t)a.id, s.md5, false, &f);
-        if (ok || SchonFrei(f)) {
-            ESP_LOGI(TAG, ">>> ACHIEVEMENT: %s (%d Punkte) -- gebucht <<<", a.titel.c_str(), a.punkte);
-        } else {
-            offene_.push_back({a.id, s.md5});
-            ESP_LOGW(TAG, ">>> ACHIEVEMENT: %s -- Buchung fehlgeschlagen (%s), %d offen <<<", a.titel.c_str(),
-                     f.c_str(), (int)offene_.size());
-            led::zeige(led::Zustand::Nacharbeit);
-            basis::OsscMeldung("Unlock not sent to RA yet", KurzGrund(f));
-        }
+        basis::Buchung b;
+        b.werkzeug = basis::kModulRawSnes;
+        b.tag = TAG;
+        b.id = (uint32_t)a.id;
+        b.hash = s.md5;
+        b.titel = a.titel;
+        b.punkte = a.punkte;
+        basis::Buchen(std::move(b));
     }
 
     // Kehrt zurueck bei Spielwechsel, Menue oder Trennung.
@@ -442,11 +443,13 @@ private:
         bool warm = false;
         int64_t warmSeit = -1;
         int64_t infoZeit = JetztMs();
-        int nachbuchTakt = 0;
         int64_t ping_zuletzt = JetztMs();
-        led::zeige(offene_.empty() ? led::Zustand::Bereit : led::Zustand::Nacharbeit);
+        bool offen = basis::BuchungenOffen(basis::kModulRawSnes) > 0;
+        led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
 
         int aussetzer = 0;
+        int64_t messZeit = JetztMs(), rechenSumme = 0;
+        int durchgaenge = 0;
         while (!Weg()) {
             rawsnes::RamMap ram;
             try {
@@ -463,19 +466,20 @@ private:
 
                 // Zweiter Schritt fuer AddAddress-Zeiger: wohin sie gerade
                 // zeigen, steht erst mit den eben gelesenen Werten fest.
-                std::set<uint32_t> ziele;
-                for (const Ach& a : s.achs)
-                    if (!a.erledigt) a.rt->zielAdressen(ram, ziele);
-                std::vector<uint32_t> fehlend;
-                for (uint32_t z : ziele)
-                    if (!ram.count(z) && snes::RaLesbar(z)) fehlend.push_back(z);
-                if (!fehlend.empty()) {
+                // Zeigt ein Zeiger auf einen weiteren, braucht es eine zweite Runde.
+                for (int runde = 0; runde < 3; ++runde) {
+                    std::set<uint32_t> ziele;
+                    for (const Ach& a : s.achs)
+                        if (!a.erledigt && a.lesbar) a.rt->zielAdressen(ram, ziele);
+                    std::vector<uint32_t> fehlend;
+                    for (uint32_t z : ziele)
+                        if (!ram.count(z) && snes::RaLesbar(z)) fehlend.push_back(z);
+                    if (fehlend.empty()) break;
                     const snes::Leseplan zusatz(fehlend);
                     std::vector<std::vector<uint8_t>> a2;
                     for (const auto& l : zusatz.Lesungen()) a2.push_back(fx.LesenMehrfach(l.bereiche));
                     for (const auto& kv : zusatz.Verteile(a2)) ram[kv.first] = kv.second;
-                }
-                aussetzer = 0;
+                }                aussetzer = 0;
             } catch (const rawsnes_esp::FxPakBeschaeftigt&) {
                 vTaskDelay(pdMS_TO_TICKS(50));  // Antwort steht aus: abwarten, nichts senden
                 continue;
@@ -506,14 +510,23 @@ private:
                 }
             }
 
-            if (prevDa) {
+            const int64_t rechenStart = esp_timer_get_time();
+            bool ausgeloest = false;
+            if (!prevDa) {   // erstes Bild: nur Ausgangswert
+                for (Ach& a : s.achs)
+                    if (!a.erledigt && a.lesbar) a.rt->vorlauf(ram);
+            } else {
                 for (Ach& a : s.achs) {
-                    if (a.erledigt || a.rt->unsupported()) continue;
+                    if (a.erledigt || !a.lesbar || a.rt->unsupported()) continue;
                     const bool frei = warm || std::includes(bestaetigt.begin(), bestaetigt.end(),
                                                             a.noetig.begin(), a.noetig.end());
-                    if (!frei) continue;
+                    if (!frei) {
+                        a.rt->vorlauf(ram);
+                        continue;
+                    }
                     if (a.rt->update(ram, &prev)) {
                         a.erledigt = true;
+                        ausgeloest = true;
                         led::feier();
                         basis::OsscZeigen(a.titel, a.beschreibung, a.punkte);
                         Buchen(s, a);
@@ -521,22 +534,24 @@ private:
                     }
                 }
             }
+            if (!ausgeloest) rechenSumme += esp_timer_get_time() - rechenStart;
+            ++durchgaenge;
+            if (JetztMs() - messZeit >= 30000) {
+                ESP_LOGI(TAG, "Auswertung: %d Durchgaenge je Sekunde, %d us je Durchgang.",
+                         (int)(durchgaenge * 1000LL / (JetztMs() - messZeit)), (int)(rechenSumme / durchgaenge));
+                messZeit = JetztMs();
+                rechenSumme = 0;
+                durchgaenge = 0;
+            }
             if (rp_) rc_runtime_do_frame(rp_, RpEreignis, RpLesen, &ram, nullptr);
             prev = ram;
             prevDa = true;
 
-            // Offene Buchungen etwa alle 10 s erneut, bis der Server annimmt.
-            if (!offene_.empty() && ++nachbuchTakt >= 600) {
-                nachbuchTakt = 0;
-                std::string f;
-                const auto b = offene_.front();
-                if (sitzung_.Freischalten((uint32_t)b.first, b.second, false, &f) || SchonFrei(f)) {
-                    offene_.erase(offene_.begin());
-                    ESP_LOGI(TAG, "Nachgebucht: %lld (%d noch offen).", b.first, (int)offene_.size());
-                    if (offene_.empty()) led::zeige(led::Zustand::Bereit);
-                }
+            // Gebucht wird im Hintergrund; hier nur die Anzeige.
+            if (const int n = basis::BuchungenOffen(basis::kModulRawSnes); (n > 0) != offen) {
+                offen = n > 0;
+                led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
             }
-
             const int64_t jetzt = JetztMs();
             // Sitzung beim Spielstart nicht zustande gekommen: alle 15 s neu.
             if (sitzung_offen_ && jetzt - sitzung_versuch_ >= 15000) {
@@ -553,8 +568,7 @@ private:
                 ping_zuletzt = jetzt;
                 const std::string rp = RpText(ram);
                 ESP_LOGI(TAG, "Lebenszeichen an RA: \"%s\"", rp.c_str());
-                if (!sitzung_.Ping((uint32_t)s.gid, s.md5, false, rp))
-                    ESP_LOGW(TAG, "Lebenszeichen an RA fehlgeschlagen.");
+                basis::LebenszeichenSenden({TAG, (uint32_t)s.gid, s.md5, rp});
             }
             vTaskDelay(pdMS_TO_TICKS(16));
         }
@@ -564,8 +578,6 @@ private:
     Anmeldung anmeldung_;
     basis::Leitung leitung_;
     volatile bool laeuft_ = false;
-    // Bleiben ueber Spielwechsel und Abziehen hinweg bestehen.
-    std::vector<std::pair<long long, std::string>> offene_;   // Achievement, ROM-Hash
     std::map<std::string, std::string> hashes_;
     core::RaClient sitzung_;
     bool sitzung_offen_ = false;      // Sitzung noch nicht gestartet, wird nachgeholt
