@@ -235,7 +235,7 @@ public:
     long resyncs = 0;
 
     // Diagnose: die ersten Bytes jedes Rahmens mit falscher Pruefsumme, als
-    // Hex und lesbar. Zeigt, ob Klartext hineingeraten ist, ob Bytes aus einem
+    // Hex und lesbar. Zeigt, ob Klartext enthalten ist, ob Bytes aus einem
     // aelteren Rahmen stammen oder ob einzelne Bits kippen. Der Aufrufer leert
     // die Liste.
     std::vector<std::string> crc_proben;

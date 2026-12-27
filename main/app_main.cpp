@@ -33,14 +33,15 @@
 #include "nvs_flash.h"
 #include "sdkconfig.h"
 
+#include "basis/app_sitzung.h"
 #include "basis/geraete.h"
 #include "basis/konsole.h"
 #include "basis/led_rgb.h"
-#include "basis/nachricht.h"
 #include "basis/neustart.h"
 #include "basis/ossc.h"
 #include "basis/popup_wahl.h"
 #include "basis/portal.h"
+#include "basis/selbstupdate.h"
 #include "basis/wlan.h"
 #include "basis/zugang.h"
 #include "core/ra.h"
@@ -66,6 +67,7 @@ bool TasteGehalten() {
 }
 
 [[noreturn]] void EinrichtungOffen(const basis::Zugang& z) {
+    basis::UpdateBestaetigen();   // laeuft bis zur Einrichtung, das genuegt
     led::zeige(led::Zustand::Einrichtung);
     basis::KonsoleMelden("EINRICHTUNG_OFFEN", z.fehler);
     // Sonst bliebe der Startbalken auf "Starting" stehen und es saehe aus wie haengen.
@@ -75,7 +77,8 @@ bool TasteGehalten() {
     // Verbindet sich das gespeicherte WLAN doch noch (Router war nur kurz weg),
     // geht es ohne Eingabe weiter.
     while (true) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        basis::NeuesGeraet g;
+        if (basis::NaechstesGeraet(&g, 1000)) basis::AppEinrichtung(g, z);
         if (z.Einrichtbar() && basis::WlanSteht()) {
             ESP_LOGI(TAG, "WLAN ist doch erreichbar, Neustart.");
             basis::Zugang neu = z;
@@ -206,13 +209,15 @@ extern "C" void app_main(void) {
         EinrichtungOffen(zugang);
     }
     basis::KonsoleMelden("WLAN_OK");
+    basis::UpdateBestaetigen();
     basis::OsscFortschritt(50, "WiFi connected");
     led::zeige(led::Zustand::Anmeldung);
     basis::ZeitStellen();
+    basis::UpdateAusfuehren();
     basis::KonsoleMelden("ANMELDUNG");
     basis::OsscFortschritt(70, "Logging in");
     const Anmeldung anmeldung = Anmelden(zugang);
-    basis::NachrichtStarten();   // Update-Hinweis und Nachrichten nach dem Spielstart
+    basis::UpdateTasteStarten();
     led::zeige(led::Zustand::WartetAufSpiel);
     ESP_LOGI(TAG, "Bereit. Warte auf ein Geraet am USB-Anschluss.");
     basis::KonsoleMelden("BEREIT");

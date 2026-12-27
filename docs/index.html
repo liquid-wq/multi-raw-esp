@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MULTI-RAW ESP — RetroAchievements on real consoles, wireless and without a PC</title>
 <meta name="author" content="Liqui">
-<meta name="description" content="MULTI-RAW ESP moves the RAW tools into a small ESP32 board. It talks to your console's cartridge or adapter, to RetroAchievements over your WiFi and to the OSSC. Your PC can stay off. For Mega Drive, Dreamcast, NES, SNES and Saturn.">
+<meta name="description" content="MULTI-RAW ESP moves the RAW tools into a small ESP32 board. It talks to your console's cartridge or adapter, to RetroAchievements over your WiFi and to the OSSC. Your PC can stay off, even for updates. For Mega Drive, Dreamcast, NES, SNES and Saturn.">
 <link rel="canonical" href="https://raw-tools.de/multi-raw-esp/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Liqui">
@@ -159,7 +159,7 @@ footer p{max-width:64ch;margin:0 auto 12px}
 <body>
 
 <div class="wrap">
-  <a class="back" href="https://liquid-wq.github.io/">&lsaquo; All tools</a>
+  <a class="back" href="https://raw-tools.de/">&lsaquo; All tools</a>
 </div>
 
 <header>
@@ -172,7 +172,7 @@ footer p{max-width:64ch;margin:0 auto 12px}
     wireless edition of MULTI-RAW; the edition for the PC follows.</p>
     <div class="cta-row">
       <a class="btn btn--go" href="https://github.com/liquid-wq/multi-raw-esp/releases/latest">Get MULTI-RAW ESP</a>
-      <a class="btn" href="https://liquid-wq.github.io/raw-beam/setup.html">Setup guide</a>
+      <a class="btn" href="https://raw-tools.de/raw-beam/setup.html">Setup guide</a>
       <a class="btn" href="https://github.com/liquid-wq/multi-raw-esp">View on GitHub</a>
     </div>
 
@@ -248,9 +248,50 @@ footer p{max-width:64ch;margin:0 auto 12px}
       <b>ESP32</b> board: each tool's logic runs inside it. The board talks to your console's
       cartridge or adapter over USB and logs in to RetroAchievements over your WiFi.
       <b>Your PC can stay off.</b></p>
-      <p>With an OSSC running <a href="https://liquid-wq.github.io/raw-beam/">RAW-BEAM</a>,
+      <p>With an OSSC running <a href="https://raw-tools.de/raw-beam/">RAW-BEAM</a>,
       popups and your achievement list appear right in your TV picture.</p>
-      <p>On the NES, popups also appear without an OSSC, directly in the picture of the console.</p>
+      <p>On the NES and the Mega Drive (CORE, PRO to follow), popups can also appear without an OSSC if you like,
+      directly in the picture of the console.</p>
+    </section>
+
+    <section>
+      <h2>Updates over the air (OTA)</h2>
+      <p><b>Your board updates itself over WiFi. No PC needed.</b> Shortly after you start a game, a message
+      on your TV says that an update is ready. It appears directly in the picture on the NES and on the Mega Drive
+      (CORE, PRO to follow), and on every console through an OSSC with RAW-BEAM. The MULTI-RAW ESP Settings
+      program shows the update, too. On the Mega Drive, press START to go through the message.</p>
+      <div class="shots">
+        <figure class="shot">
+          <video src="img/ota-update.mp4" poster="img/ota-update.jpg" width="800" height="516" style="display:block;width:100%;height:auto" autoplay muted loop playsinline controls></video>
+          <figcaption>An update during a game on the Mega Drive. The wait in the middle is cut out.</figcaption>
+        </figure>
+      </div>
+      <ol class="steps" style="margin-top:20px">
+        <li>Hold the button labeled <b>BOOT</b> on the ESP32 board for 2 seconds, then let go.</li>
+        <li>Leave the board on its power supply for 1 to 3 minutes. It loads the update over WiFi, checks it and restarts by itself. You don't need a PC.</li>
+        <li>The next message on your TV says <b>Update successful</b>.</li>
+      </ol>
+      <p style="margin-top:18px">Without a message on the TV, the update works the same way. If a new version does not start, the board goes back to the previous one.
+      If you already use an older version, install 1.2.1 once with the setup program on your PC. After that, updates come over WiFi. Only new
+      mappers for the SD card of an EverDrive still come through the setup program.</p>
+    </section>
+
+    <section>
+      <h2>Settings</h2>
+      <p>You choose where to change your settings: in the setup program on your PC, for all consoles, or directly on
+      the console with the <b>MULTI-RAW ESP Settings program</b>, on an EverDrive N8 PRO or a Mega EverDrive CORE (PRO to follow). There,
+      start the file <b>MULTI-RAW</b> in the EverDrive menu and use the gamepad.</p>
+      <p>Both ways, you can set up WiFi, the RetroAchievements login and popups, see the status and install updates.
+      For popups, you choose for each console whether they appear through the OSSC or directly in the game
+      (NES and Mega Drive; CORE, PRO to follow).</p>
+      <p>The MULTI-RAW ESP Settings program also has <b>profiles</b>: up to four RetroAchievements accounts on one board, each with its
+      own popup choice.</p>
+      <div class="shots">
+        <figure class="shot">
+          <img src="img/menu.png" alt="The MULTI-RAW ESP Settings program on the TV: WiFi, RetroAchievements login, Profiles, Popups, Status, Exit" width="904" height="708" style="max-width:620px;margin:0 auto">
+          <figcaption>The setup program puts the MULTI-RAW ESP Settings program on the SD card of the EverDrive when it checks the card.</figcaption>
+        </figure>
+      </div>
     </section>
 
     <section>
@@ -258,7 +299,7 @@ footer p{max-width:64ch;margin:0 auto 12px}
       <div class="tools">
         <div class="tool tool--md">
           <h3>MEGA-RAW</h3>
-          <p>Mega Drive with a Mega EverDrive PRO</p>
+          <p>Mega Drive with a Mega EverDrive PRO or CORE</p>
         </div>
         <div class="tool tool--dc">
           <h3>DREAM-RAW</h3>
@@ -277,11 +318,10 @@ footer p{max-width:64ch;margin:0 auto 12px}
           <p>Sega Saturn with a SAROO running the RAW-TURN firmware</p>
         </div>
       </div>
-      <p class="more">More tools follow as updates through the setup program.</p>
     </section>
 
     <section>
-      <h2>Setup and updates in one program</h2>
+      <h2>Setup</h2>
       <ol class="steps">
         <li>Download the <a href="https://github.com/liquid-wq/multi-raw-esp/releases/latest">latest release</a> and unpack it.</li>
         <li>Connect the board's <b>COM</b> port to your PC and start <b>MULTI-RAW-ESP-Setup.exe</b>.</li>
@@ -289,24 +329,22 @@ footer p{max-width:64ch;margin:0 auto 12px}
         <li>Unplug the board from the PC and connect a power supply to <b>COM</b>.</li>
         <li>Connect your console's cable to <b>USB</b> and switch the console on.</li>
       </ol>
-      <p style="margin-top:18px">The same program keeps the board up to date. When a new version or a
-      new tool is released, it shows up there and installs with one click. The board tells you
-      itself: shortly after you start a game, a popup on your TV says that an update is available.</p>
-      <p>The <a href="https://liquid-wq.github.io/raw-beam/setup.html">setup guide</a> shows every
-      step with pictures, including the drop of solder on the back of the board.</p>
+      <p style="margin-top:18px">The <a href="https://raw-tools.de/raw-beam/setup.html">setup guide</a> shows every
+      step with pictures. The drop of solder on the back of the board is for the Dreamcast and the Saturn: there, the
+      adapter gets its power from the board. An EverDrive or FXPak Pro is powered by the console.</p>
       <div class="shots shots--2">
         <figure class="shot">
-          <img src="https://liquid-wq.github.io/raw-beam/img/esp-verkabelt.jpg" alt="Back of the ESP32 board: COM and USB cables at the bottom, five jumper wires on the pins 4 to 7 and GND" width="800" height="1086">
+          <img src="https://raw-tools.de/raw-beam/img/esp-verkabelt.jpg" alt="Back of the ESP32 board: COM and USB cables at the bottom, five jumper wires on the pins 4 to 7 and GND" width="800" height="1086">
           <figcaption>The board: COM for power, USB to your console, five wires to the OSSC.</figcaption>
         </figure>
         <figure class="shot">
-          <img src="https://liquid-wq.github.io/raw-beam/img/ossc-verkabelt.jpg" alt="The five jumper wires plugged into the JTAG port of the OSSC" width="800" height="1029">
+          <img src="https://raw-tools.de/raw-beam/img/ossc-verkabelt.jpg" alt="The five jumper wires plugged into the JTAG port of the OSSC" width="800" height="1029">
           <figcaption>The other end on the OSSC's JTAG port. The OSSC itself stays untouched.</figcaption>
         </figure>
       </div>
       <div class="shots">
         <figure class="shot">
-          <a href="https://liquid-wq.github.io/raw-beam/img/wiring.png" style="border:0"><img src="https://liquid-wq.github.io/raw-beam/img/wiring.png" alt="Wiring plan: OSSC JTAG pin 1 to ESP pin 4, pin 3 to 5, pin 5 to 6, pin 9 to 7, pin 10 to GND. Pin 4 of the OSSC stays empty." width="1800" height="1500"></a>
+          <a href="https://raw-tools.de/raw-beam/img/wiring.png" style="border:0"><img src="https://raw-tools.de/raw-beam/img/wiring.png" alt="Wiring plan: OSSC JTAG pin 1 to ESP pin 4, pin 3 to 5, pin 5 to 6, pin 9 to 7, pin 10 to GND. Pin 4 of the OSSC stays empty." width="1800" height="1500"></a>
           <figcaption>Five wires from the board to the OSSC's JTAG port.</figcaption>
         </figure>
       </div>
@@ -315,12 +353,12 @@ footer p{max-width:64ch;margin:0 auto 12px}
     <section>
       <h2>On your TV</h2>
       <div class="companion">
-        <img src="https://liquid-wq.github.io/raw-beam/img/popup-achievement.png" alt="Golden achievement popup in the TV picture" width="1035" height="208">
+        <img src="https://raw-tools.de/raw-beam/img/popup-achievement.png" alt="Golden achievement popup in the TV picture" width="1035" height="208">
         <div>
           <h3>RAW-BEAM</h3>
           <p>The matching firmware for the OSSC. Achievement popups right in your TV picture,
           without pausing or changing the game, and your achievement list on the OSSC remote.</p>
-          <a href="https://liquid-wq.github.io/raw-beam/">Open RAW-BEAM &rsaquo;</a>
+          <a href="https://raw-tools.de/raw-beam/">Open RAW-BEAM &rsaquo;</a>
         </div>
       </div>
     </section>
@@ -331,7 +369,7 @@ footer p{max-width:64ch;margin:0 auto 12px}
         <div><dt>Board</dt><dd>ESP32-S3-DevKitC-1 N16R8 (16 MB flash, 8 MB PSRAM)</dd></div>
         <div><dt>Setup</dt><dd>Windows, once, for the setup program</dd></div>
         <div><dt>Network</dt><dd>A WiFi network</dd></div>
-        <div><dt>Account</dt><dd>Free RetroAchievements account</dd></div>
+        <div><dt>Account</dt><dd>RetroAchievements account</dd></div>
         <div><dt>On the TV</dt><dd>An OSSC with RAW-BEAM (optional)</dd></div>
       </dl>
     </section>
@@ -357,7 +395,7 @@ footer p{max-width:64ch;margin:0 auto 12px}
 </main>
 <footer>
   <div class="wrap">
-    <p>MULTI-RAW ESP costs nothing. The source of the firmware is public only so you can check
+    <p>The source of the firmware is public only so you can check
     that it contains no malware &mdash; see the
     <a href="https://github.com/liquid-wq/multi-raw-esp/blob/main/LICENSE">license</a>.</p>
     <p>Bugs: <a href="https://github.com/liquid-wq/multi-raw-esp/issues">GitHub Issues</a></p>
@@ -365,7 +403,7 @@ footer p{max-width:64ch;margin:0 auto 12px}
   </div>
 </footer>
 
-<script src="https://liquid-wq.github.io/sprache.js" defer></script>
-<script src="https://liquid-wq.github.io/weihnachten.js" defer></script>
+<script src="https://raw-tools.de/sprache.js" defer></script>
+<script src="https://raw-tools.de/weihnachten.js" defer></script>
 </body>
 </html>

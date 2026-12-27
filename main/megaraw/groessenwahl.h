@@ -2,7 +2,7 @@
 //
 // Zuerst die Groesse aus dem Header. Die groessere Groesse aus der
 // Groessenprobe nur, wenn RA den ersten Hash nicht kennt: Hinter einem Spiel
-// koennen Reste eines frueher geladenen Spiels liegen. Zero Wing (Europe)
+// koennen Reste eines vorigen Spiels liegen. Zero Wing (Europe)
 // meldet 512 KB bei 1 MB und braucht den Ersatzweg.
 #pragma once
 

@@ -32,6 +32,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "basis/app_sitzung.h"
 #include "basis/buchung.h"
 #include "basis/led_rgb.h"
 #include "basis/ossc.h"
@@ -269,6 +270,7 @@ private:
                         if (v[i] != 0x00) alle00 = false;
                     }
                     if (!alleFF && !alle00) schluessel = Hex(v.data() + 2, 6);
+                    if (rawnes_esp::EigenesProgramm(schluessel)) schluessel.clear();   // Programm MULTI-RAW, kein Spiel
                 }
                 if (schluessel.empty() || schluessel == gesperrt) {
                     if (schluessel.empty()) {
@@ -281,7 +283,7 @@ private:
                         }
                     }
                     led::zeige(led::Zustand::WartetAufSpiel);
-                    vTaskDelay(pdMS_TO_TICKS(1000));
+                    if (basis::AppHoeren(leitung_, 1000)) basis::AppBedienen(leitung_, true, basis::kModulRawNes);
                     continue;
                 }
                 if (!kennung_warten.Fertig(schluessel, JetztMs())) {

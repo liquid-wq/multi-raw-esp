@@ -1,11 +1,10 @@
 // OSSC display: empty variant for builds without the OSSC part.
 // The firmware works the same, only nothing appears in the TV picture.
 #include "basis/ossc.h"
-#include "basis/nachricht.h"
 
 namespace basis {
 
-void OsscListe(const std::string& spiel, const std::vector<OsscEintrag>&) { NachrichtSpiel(spiel); }
+void OsscListe(const std::string&, const std::vector<OsscEintrag>&) {}
 bool OsscDa() { return false; }
 void OsscStarten() {}
 void OsscZeigen(const std::string&, const std::string&, int) {}

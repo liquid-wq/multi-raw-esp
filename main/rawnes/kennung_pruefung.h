@@ -18,6 +18,15 @@ inline bool KennungErgaenzt(const std::string& alt, const std::string& neu) {
     return true;
 }
 
+// Laeuft statt eines Spiels das eigene Programm auf dem EverDrive? Seine
+// Sprungadressen sind NMI FE52, Reset FE57, IRQ FE4D. NMI und IRQ stehen auf
+// 00 00, solange die Konsole sie nicht gelesen hat (IRQ liest sie dort nie).
+inline bool EigenesProgramm(const std::string& kennung) {
+    if (kennung.size() != 17 || kennung.substr(6, 5) != "57 fe") return false;
+    const std::string nmi = kennung.substr(0, 5), irq = kennung.substr(12, 5);
+    return (nmi == "52 fe" || nmi == "00 00") && (irq == "4d fe" || irq == "00 00");
+}
+
 // Ist das Spiel nach `anzahl` unplausiblen Abfragen verlassen? Lauter 00 bei
 // richtiger Kern-Kennung und ohne EverDrive-Menue ist ein Spiel, das gerade
 // startet oder neu gestartet wurde: weiter warten.

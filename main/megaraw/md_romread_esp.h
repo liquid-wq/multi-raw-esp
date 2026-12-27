@@ -12,7 +12,7 @@
 //  2. Kommt die Sicherung des Puffers unvollstaendig zurueck, wird vorher
 //     abgebrochen und nichts angefasst.
 //  3. Die Groessenprobe aendert die Header-Groesse nicht. Hinter einem Spiel
-//     koennen Reste eines frueher geladenen Spiels liegen. Die groessere
+//     koennen Reste eines vorigen Spiels liegen. Die groessere
 //     Groesse ist Ersatzweg, wenn RA den Hash zur Header-Groesse nicht kennt
 //     (groessenwahl.h).
 //

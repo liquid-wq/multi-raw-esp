@@ -14,6 +14,7 @@ endif()
 idf_component_register(
     SRCS
         "app_main.cpp"
+        "basis/app_leer.cpp"
         "basis/buchung.cpp"
         "basis/geraete.cpp"
         "basis/http_esp.cpp"
@@ -21,10 +22,10 @@ idf_component_register(
         "basis/krypto.cpp"
         "basis/led_rgb.cpp"
         "basis/leitung.cpp"
-        "basis/nachricht.cpp"
         "basis/neustart.cpp"
         "${MR_OSSC}"
         "basis/portal.cpp"
+        "basis/selbstupdate.cpp"
         "basis/wlan.cpp"
         "basis/zugang.cpp"
         "rawturn/modul_rawturn.cpp"
@@ -57,7 +58,7 @@ idf_component_register(
         "dreamraw/modul_dreamraw.cpp"
         "dreamraw/core/dcprotokoll.cpp"
     INCLUDE_DIRS "." "auswertung" "rawturn" "megaraw" "dreamraw"
-    REQUIRES rcheevos esp_wifi esp_netif esp_event nvs_flash esp_http_client
+    REQUIRES rcheevos app_update esp_app_format esp_wifi esp_netif esp_event nvs_flash esp_http_client
              esp-tls mbedtls lwip esp_driver_rmt esp_driver_gpio esp_timer
              esp_http_server esp_driver_uart espcoredump
 )
@@ -65,7 +66,7 @@ idf_component_register(
 # Build-Kennung: hochgezaehlte Nummer (bei jeder Aenderung erhoehen) und ein
 # Fingerabdruck ueber alle Quelldateien. Im Zweifel gilt der Fingerabdruck.
 # Erscheint als erste Zeile beim Start und im Einrichtungswerkzeug.
-set(MR_BUILD 105)
+set(MR_BUILD 133)
 # Enthaltene Werkzeuge (Bits wie basis/zugang.h: MEGA 1, DREAM 2, TURN 4, SNES 8,
 # NES 16). Voreinstellung: alle.
 if(NOT DEFINED MR_MODULE_ENTHALTEN)

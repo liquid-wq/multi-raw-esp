@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "basis/app_sitzung.h"
 #include "basis/buchung.h"
 #include "basis/led_rgb.h"
 #include "basis/leitung.h"
@@ -165,7 +166,7 @@ private:
             try {
                 Game g;
                 if (!SpielErkennen(ed, snoop, client, &g)) {
-                    vTaskDelay(pdMS_TO_TICKS(3000));
+                    if (basis::AppHoeren(leitung_, 3000)) basis::AppBedienen(leitung_, false, basis::kModulMegaRaw);
                     continue;
                 }
                 ListeMelden(g);
@@ -194,6 +195,9 @@ private:
             }
             return false;
         }
+        // Das eigene Programm MULTI-RAW ist kein Spiel.
+        std::string pfad;
+        if (ed.romPfad(&pfad) == 0 && pfad.find("MULTI-RAW.") != std::string::npos) return false;
         ohneMapperGemeldet_ = false;
         // Zuerst ueber die Datei auf der SD-Karte; nur wenn das nicht geht, der
         // Hash im Mapper (genau einmal je Spiel, belegt dabei den ROM-Bus).
