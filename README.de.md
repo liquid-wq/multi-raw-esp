@@ -20,7 +20,7 @@ Popups wahlweise auch ohne OSSC, direkt im Bild der Konsole.
 **Updates über WLAN (OTA):** Dein Board aktualisiert sich selbst, ganz ohne PC.
 Eine Taste 2 Sekunden halten, und die neue Version wird installiert.
 
-![Ein Update über WLAN, gezeigt auf dem Fernseher während eines Mega-Drive-Spiels](docs/img/ota-update.gif)
+![Die Update-Meldung auf dem Fernseher während eines NES-Spiels](docs/img/ota-update.gif)
 
 Unterstützte Konsolen:
 

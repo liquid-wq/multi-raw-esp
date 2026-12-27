@@ -20,7 +20,7 @@ also appear without an OSSC if you like, directly in the picture of the console.
 **Over-the-air updates (OTA):** Your board updates itself over WiFi, no PC
 needed. Hold one button for 2 seconds, and the new version installs.
 
-![An over-the-air update, shown on the TV during a Mega Drive game](docs/img/ota-update.gif)
+![The update message on the TV during an NES game](docs/img/ota-update.gif)
 
 Supported consoles:
 
