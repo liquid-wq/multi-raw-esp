@@ -58,6 +58,7 @@ int PopupWahl(uint32_t modul_bit);
 bool PopupWahlSpeichern(int bitnr, int wahl);
 // Welches Werkzeug gerade laeuft (Bit), 0 = keins.
 void PopupKonsole(uint32_t modul_bit);
+uint32_t LaufendeKonsole();
 // Duerfen Meldungen gerade ueber das OSSC erscheinen?
 bool PopupOsscErlaubt();
 

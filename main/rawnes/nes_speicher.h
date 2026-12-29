@@ -51,11 +51,15 @@ inline std::vector<Stueck> Leseplan(const std::vector<uint32_t>& adressen) {
     return plan;
 }
 
-inline void SpiegelErgaenzen(const std::vector<uint32_t>& adressen, std::map<uint32_t, uint8_t>& ram) {
+template <class Ram>
+void SpiegelErgaenzen(const std::vector<uint32_t>& adressen, Ram& ram) {
     for (uint32_t a : adressen) {
         const uint32_t g = Grundadresse(a);
         if (g == a) continue;
-        if (const auto it = ram.find(g); it != ram.end()) ram[a] = it->second;
+        if (const auto it = ram.find(g); it != ram.end()) {
+            const uint8_t wert = it->second;
+            ram[a] = wert;
+        }
     }
 }
 

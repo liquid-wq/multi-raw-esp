@@ -26,6 +26,10 @@ public:
     bool pruefe(size_t i) { return achievements_[i]->update(&Auswerter::Lesen, this); }
 
     void trefferLoeschen();                 // Trefferzaehler aller Achievements auf 0
+    // Vor dem naechsten Bild fehlen so viele Bilder (luecke.h).
+    void luecke(uint32_t fehlend);
+    // Das Spiel stand so viele Bilder lang, werte = letztes Bild (luecke.h).
+    void stillstand(uint32_t bilder, const uint8_t* werte);
     void vorgaengerVergessen();             // naechstes Bild ist nur Ausgangswert
 
 private:

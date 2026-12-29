@@ -32,5 +32,6 @@ void Steuerung::takt(mdsnoop::MdSnoop&) {}
 void Steuerung::bild(mdsnoop::MdSnoop&, const Bytes&) {}
 void Steuerung::freigeschaltet(const std::string&) {}
 bool Steuerung::frei() const { return false; }
+bool Steuerung::beschaeftigt() const { return false; }
 
 }  // namespace zusatz

@@ -97,6 +97,12 @@ bool WlanVerbinden(const std::string& name, const std::string& passwort, int tim
     std::strncpy((char*)cfg.sta.password, passwort.c_str(), sizeof(cfg.sta.password) - 1);
     cfg.sta.threshold.authmode = passwort.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
 
+    // Mehrere Sender mit demselben Namen (Repeater, Mesh): alle Kanaele
+    // absuchen und den staerksten nehmen, nicht den zuerst gefundenen.
+    cfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    cfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    cfg.sta.failure_retry_cnt = 3;
+
     s_soll_verbinden = false;
     esp_wifi_disconnect();
     xEventGroupClearBits(s_ereignisse, kVerbunden);

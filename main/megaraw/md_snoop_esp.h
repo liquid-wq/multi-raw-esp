@@ -67,8 +67,8 @@ public:
         }
     }
     uint8_t cpyStatus();
-    void cpyUpload(const std::vector<uint8_t>& programm);
-    std::vector<uint8_t> cpyRead(uint32_t laenge);
+    void cpyUpload(const std::vector<uint8_t>& programm, uint32_t ab = 0);
+    std::vector<uint8_t> cpyRead(uint32_t laenge, uint32_t ab = 0);
     std::vector<uint8_t> readReg(uint32_t offset, uint32_t laenge);
 
     void clearMap();

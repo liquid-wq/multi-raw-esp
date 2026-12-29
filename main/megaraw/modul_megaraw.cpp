@@ -31,6 +31,8 @@
 #include "auswerter.h"
 #include "testregion.h"
 #include "bildpuffer.h"
+#include "setauswahl.h"
+#include "wertepruefung.h"
 #include "basis/zugang.h"
 #include "interruptwahl.h"
 #include "zusatz.h"
@@ -42,6 +44,7 @@
 #include "ra_client.h"
 #include "ra_engine.h"
 #include "ra_network_esp.h"
+#include "richpresence.h"
 
 namespace {
 
@@ -447,7 +450,7 @@ private:
         const int build=s.build();
         if(build<128) { begruenden("Mapper-Build unter 128"); return false; }
         const bool core=build>=132 && s.readReg(0xB003,1).at(0)==1;
-        const bool historie=core && build==142;
+        const bool historie=core && build>=142;
         using IW=interruptwahl::Weg;
         interruptwahl::Wahl wahl;
         auto pause=[](int ms){vTaskDelay(pdMS_TO_TICKS(ms));};
@@ -490,29 +493,24 @@ private:
                 hint=a.gueltig && b.gueltig && a.v==b.v && a.h!=b.h;
             }
         }
-        // Auf CORE 142 bleibt eine einmal beobachtete VBlank-Historie erhalten.
-        for(int stufe=0;stufe<3 && !Weg();++stufe){
-            const bool post=!hint && stufe==0, ringAn=stufe<2;
-            if((post && build<133) || (ringAn && build<131)) continue;
-            const char* name=hint?"W+F+H":post?"W+F+P":ringAn?"W+F":"W";
+        // Auf dem CORE ab 142 bleibt eine einmal beobachtete VBlank-Historie erhalten.
+        // Ausgewertet wird nur mit Bildpuffer und Pruefsumme je Bild.
+        for(int stufe=0;stufe<2 && !Weg();++stufe){
+            const bool post=!hint && stufe==0;
+            if((post && build<133) || build<131) continue;
+            const char* name=hint?"W+F+H":post?"W+F+P":"W+F";
             try {
-                hookcopy::Programm p;
-                bool mit=core && build>=137 && !hint && zusatz::verfuegbar();
-                auto erzeuge=[&](bool an){
-                    return hookcopy::erzeuge(hookcopy::Weg::W,addrs,ringAn,post,hint,an,true);
-                };
-                try {p=erzeuge(mit);}
-                catch(const hookcopy::HookCopyError&){if(!mit)throw; p=erzeuge(false);}
-                if(p.takte>(ringAn?hookcopy::kMaxTakteRing:hookcopy::kMaxTakte))
-                    throw mdsnoop::SnoopError("Last zu hoch");
+                const bool mit=core && build>=137 && !hint && zusatz::verfuegbar();
+                hookcopy::Programm p=hookcopy::erzeugeGesichert(hookcopy::Weg::W,addrs,post,hint,mit,build>=137);
                 if(s.build()!=build) return false;
-                const auto prog=hookcopy::bytes(p);
+                const auto prog=hookcopy::bytes(p), prog2=hookcopy::bytes2(p);
                 s.cpyUpload(prog);
-                if(s.cpyRead(prog.size())!=prog || popup.hochladen(s,p))
+                if(!prog2.empty()) s.cpyUpload(prog2,2*hookcopy::kMaxWorte);
+                if(s.cpyRead(prog.size())!=prog || popup.hochladen(s,p) ||
+                   (!prog2.empty() && s.cpyRead(prog2.size(),2*hookcopy::kMaxWorte)!=prog2))
                     throw mdsnoop::SnoopError("Ruecklesen fehlgeschlagen");
                 popup.vorbereiten(s,p);
-                if(ringAn) s.programRing((p.groesse+63)/64);
-                else s.program(addrs);
+                s.programRing((p.groesse+63)/64);
                 s.resetMarks();
                 pause(50);
                 if(historie){
@@ -529,9 +527,9 @@ private:
                     while(!Weg() && s.build()==build && h==s.readReg(0xD0F7,1)) pause(100);
                 }else if(AufVblankWarten(s,60000,60000)!=1) { begruenden("Kein VBlank innerhalb der Wartezeit"); break; }
                 if(Weg() || s.build()!=build) return false;
-                s.cpyEnable(true,ringAn,p.rsz,post,hint);
+                s.cpyEnable(true,true,p.rsz,post,hint);
                 if(!KopieStatus(s,true)) throw mdsnoop::SnoopError("Einschalten fehlgeschlagen");
-                if(ringAn){
+                {
                     if((s.cpyStatus()&0x78)!=(8|(p.rsz<<4)|(post?64:0)))
                         throw mdsnoop::SnoopError("Bildpuffer nicht wirksam");
                     int a=0,b=0;
@@ -545,19 +543,12 @@ private:
                     const int nr=(b+127)&127;
                     auto bild=s.readRing(nr,p.abschnitt,p.groesse);
                     int stand=s.ringStatus()&127;
-                    if(a==b || Bildpuffer::diff(stand,nr)>=p.tiefe || bild.size()<p.groesse ||
-                       bild[p.pruefPos]*256+bild[p.pruefPos+1]!=hookcopy::kPruefwert)
+                    if(a==b || Bildpuffer::diff(stand,nr)>=p.tiefe || !hookcopy::abschnittStimmt(p,bild))
                         throw mdsnoop::SnoopError("Bildzaehler oder Pruefwert ungueltig");
                     if(post || hint) ring.fehler=s.readReg(0xB004,1).at(0);
-                }else{
-                    pause(200);
-                    auto adr=0xff0000u|p.pruefOff;
-                    auto b=s.read(adr,2);
-                    if(b.at(0)*256+b.at(1)!=hookcopy::kPruefwert || !s.written(adr) || !s.written(adr+1))
-                        throw mdsnoop::SnoopError("Pruefwert oder Marken fehlen");
                 }
                 popup.aktivieren(p);
-                ESP_LOGI(TAG,"Modus %s aktiv (Last %d, Tiefe %d, %u Byte)",name,p.takte,p.tiefe,unsigned(p.groesse));
+                ESP_LOGI(TAG,"Modus %s aktiv (Last %d, Tiefe %d, %u Byte, Pruefsumme %s)",name,p.takte,p.tiefe,unsigned(p.groesse),p.summe?"an":"aus");
                 ring.p=std::move(p);
                 return true;
             }catch(const std::exception& e){
@@ -571,10 +562,58 @@ private:
         return false;
     }
 
+    // Sehr grosse Sets: nur so viele Achievements, wie zusammen in ein
+    // Kopierprogramm mit Pruefsumme passen.
+    void SetBegrenzen(Game& g, std::vector<uint32_t>& addrs, bool zweiteBank) {
+        auto passt = [&](const std::vector<uint32_t>& a) {
+            try {
+                hookcopy::erzeugeGesichert(hookcopy::Weg::W, a, true, false, false, zweiteBank);
+                return true;
+            } catch (const std::exception&) { return false; }
+        };
+        if (addrs.empty() || passt(addrs)) return;
+        std::vector<size_t> nummer;
+        std::vector<std::vector<uint32_t>> je;
+        for (size_t i = 0; i < g.achievements.size(); ++i) {
+            const auto& ac = g.achievements[i];
+            if (ac.triggered || ac.unsupported) continue;
+            nummer.push_back(i);
+            je.push_back(collect_addresses({ac.mem}));
+        }
+        const auto drin = setauswahl::waehle(je, passt);
+        std::set<uint32_t> s;
+        size_t k = 0;
+        for (size_t i = 0; i < nummer.size(); ++i) {
+            if (k < drin.size() && drin[k] == i) { ++k; s.insert(je[i].begin(), je[i].end()); }
+            else g.achievements[nummer[i]].unsupported = true;
+        }
+        ESP_LOGW(TAG, "Set sehr gross: %u von %u Achievements werden ueberwacht.", unsigned(drin.size()), unsigned(je.size()));
+        addrs.assign(s.begin(), s.end());
+    }
+
     void Ueberwachen(mdsnoop::MdSnoop& snoop, Game& g) {
         std::vector<uint32_t> addrs;
         addrs.reserve(g.addr_map.size());
         for (const auto& kv : g.addr_map) addrs.push_back(kv.first);
+        SetBegrenzen(g, addrs, snoop.build() >= 137);
+        RichPresence praesenz;
+        std::string rpGrund;
+        if (praesenz.laden(g.rp_skript, &rpGrund)) {
+            const bool zweite = snoop.build() >= 137;
+            const bool mit = zweite && zusatz::verfuegbar();
+            auto baue = [&](const std::vector<uint32_t>& a) {
+                return hookcopy::erzeugeGesichert(hookcopy::Weg::W, a, true, false, mit, zweite);
+            };
+            if (rpwahl::aufnehmen(addrs, praesenz.mitZielen(), hookcopy::kZielTakte, baue) ||
+                rpwahl::aufnehmen(addrs, praesenz.adressen(), hookcopy::kZielTakte, baue)) {
+                ESP_LOGI(TAG, "Rich Presence: %u Adressen.", unsigned(praesenz.adressen().size()));
+            } else {
+                ESP_LOGW(TAG, "Rich Presence: Set zu gross, Achievements gehen vor.");
+                praesenz.leeren();
+            }
+        } else {
+            ESP_LOGW(TAG, "Rich Presence: kein Text, %s.", rpGrund.c_str());
+        }
         std::vector<AchievementRuntime*> laufzeiten;
         for (const auto& ac : g.achievements) laufzeiten.push_back(ac.rt.get());
         Auswerter auswerter(addrs, laufzeiten);
@@ -589,17 +628,21 @@ private:
         const char* geraet=build>=132 ? (snoop.readReg(0xB003,1).at(0)==1 ? "CORE" : "PRO") : "unbekannt";
         ESP_LOGI(TAG,"Spielstart: Geraet %s, Mapper-Build %u, %u Adressen",geraet,unsigned(build),unsigned(addrs.size()));
         std::string kopieGrund;
-        if(!KopieEinrichten(snoop,addrs,ring,popup,&kopieGrund)){
-            if(Weg() || !MapperDa(snoop) || snoop.build()!=build) return;
+        // Ohne Bildpuffer mit Pruefsumme wird nichts ausgewertet. Der Grund kann
+        // voruebergehend sein (Titelbild, Ladephase), deshalb immer wieder neu.
+        for (int versuch = 0; !KopieEinrichten(snoop, addrs, ring, popup, &kopieGrund); ++versuch) {
+            if (Weg() || !MapperDa(snoop) || snoop.build() != build) return;
             popup.aus();
-            snoop.program(addrs);
-            snoop.resetMarks();
-            ESP_LOGI(TAG,"Werte-Auslesung: Standardverfahren (Mitschnitt): %s.",kopieGrund.c_str());
+            if (versuch == 0)
+                ESP_LOGW(TAG, "Noch keine gesicherten Werte - keine Auswertung, neuer Versuch folgt: %s", kopieGrund.c_str());
+            for (int i = 0; i < std::min(15 * (versuch + 1), 60); ++i) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                if (Weg() || !MapperDa(snoop)) return;
+            }
         }
         std::vector<uint8_t> werte(addrs.size(), 0);
         std::vector<uint32_t> lage;
-        if (ring.p.ring)
-            for (auto a : addrs) lage.push_back(ring.p.lage.at(a & 65535));
+        for (auto a : addrs) lage.push_back(ring.p.lage.at(a & 65535));
         const int regionsPlatz = auswerter.platz(ra_byte_to_phys(kRegionsbyte));
         uint32_t rechenBilder = 0, rechenMax = 0;
         uint64_t rechenSumme = 0;
@@ -607,9 +650,33 @@ private:
         bool testNtsc = basis::TestregionNtsc();
         if (testNtsc) protokoll("Testregion NTSC: RA FFF9 Bit6 vor Auswertung geloescht.");
         TickType_t statistik=xTaskGetTickCount();
-        unsigned zaehlerGeloescht=0;
+        unsigned luecken=0;
+        size_t musterGezeigt=0;
+        {
+            std::string z;
+            for(const auto& t:ring.p.summenteile) z+=" "+std::to_string(t.pos)+"/"+std::to_string(t.laenge);
+            ESP_LOGI(TAG,"Abschnitt: Stapel %u, Summe %u, Marke %u, gesichert %d, Teile%s",unsigned(ring.p.spPos),
+                     unsigned(ring.p.summePos),unsigned(ring.p.pruefPos),int(ring.p.gesichert),z.c_str());
+        }
         int pruef_takt = 0;
-        TickType_t ping_zuletzt = xTaskGetTickCount();
+        Wertepruefung pruefung(addrs.size());
+        std::vector<uint8_t> davor(addrs.size(), 0);
+        struct RpZugriff { const Auswerter* auswerter; const std::vector<uint8_t>* werte; } rpZugriff{&auswerter, &werte};
+        auto rpLesen = [](uint32_t phys, void* ud) -> int {
+            const auto* z = static_cast<const RpZugriff*>(ud);
+            const int p = z->auswerter->platz(phys);
+            return p < 0 ? -1 : (*z->werte)[p];
+        };
+        std::string rpZuletzt;
+        unsigned einzelne = 0, gemeldet = 0;
+        // Zweite Lesung desselben Abschnitts: weicht sie ab, lag es an der
+        // Uebertragung, sonst stand der Wert so im Puffer.
+        auto nochmal = [&](int nr, size_t platz) -> int {
+            const Bytes b = snoop.readRing(nr, ring.p.abschnitt, ring.p.groesse);
+            return lage[platz] < b.size() ? int(b[lage[platz]]) : -1;
+        };
+        // Erstes Lebenszeichen mit Rich Presence nach 30 s, danach alle 2 Minuten.
+        TickType_t ping_zuletzt = xTaskGetTickCount() - pdMS_TO_TICKS(90000);
         led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
 
         while (!Weg()) {
@@ -618,6 +685,7 @@ private:
                 continue;
             }
             popup.takt(snoop);
+            std::vector<size_t> ausgeloeste;
             auto auswerten=[&](){
                 const int64_t rechenStart = esp_timer_get_time();
                 bool ausgeloest = false;
@@ -630,6 +698,7 @@ private:
                 }
                 TestregionAnwenden(werte.data(), regionsPlatz, testNtsc);
                 auswerter.beginne(werte.data());
+                praesenz.bild(rpLesen, &rpZugriff);
                 for(size_t i=0;i<g.achievements.size();++i){
                     auto& ac=g.achievements[i];
                     if(ac.triggered || ac.unsupported) continue;
@@ -637,6 +706,7 @@ private:
                         ac.triggered=true;
                         ausgeloest=true;
                         ESP_LOGI(TAG,"Ausgeloest [%lld] %s",ac.id,ac.title.c_str());
+                        ausgeloeste.push_back(i);
                         // Ob hier oder ueber das OSSC, waehlt der Nutzer.
                         if (basis::PopupImSpiel(basis::PopupWahl(basis::kModulMegaRaw), basis::OsscDa()))
                             popup.freigeschaltet(ac.title);
@@ -653,40 +723,65 @@ private:
                     rechenMax = std::max(rechenMax, us);
                 }
             };
-            if(ring.p.ring){
-                ring.lesen(snoop,esp_timer_get_time()/1000,[&](const Bytes& bild,int fehlend){
-                    // Fehlen viele Bilder, kann darin eine Ruecksetzbedingung
-                    // gegolten haben. Die wenigen, die beim Zeichnen des
-                    // Popups ausfallen, loeschen die Trefferzaehler nicht.
-                    if(fehlend>Bildpuffer::kKurzeLuecke){
-                        auswerter.trefferLoeschen();
-                        ++zaehlerGeloescht;
+            {
+                ring.lesen(snoop,[]{return esp_timer_get_time()/1000.0;},popup.beschaeftigt(),[&](const Bytes& bild,int fehlend,int still){
+                    if(fehlend){
+                        auswerter.luecke(fehlend);
+                        ++luecken;
                     }
+                    if(still) auswerter.stillstand(still,davor.data());
                     for(size_t i=0;i<lage.size();++i) werte[i]=bild.at(lage[i]);
                     auswerten();
+                    for (size_t n : ausgeloeste) {
+                        std::string z;
+                        int anzahl = 0;
+                        for (uint32_t a : collect_addresses({g.achievements[n].mem})) {
+                            const int pl = auswerter.platz(a);
+                            if (pl < 0 || ++anzahl > 16) continue;
+                            char teil[40];
+                            std::snprintf(teil, sizeof(teil), " %04X=%02X/%02X/%02X", unsigned(a & 65535),
+                                          unsigned(davor[pl]), unsigned(werte[pl]), unsigned(nochmal(ring.zuletzt, pl) & 0xFF));
+                            z += teil;
+                        }
+                        ESP_LOGI(TAG, "Werte [%lld] (davor/jetzt/zweite Lesung):%s", g.achievements[n].id, z.c_str());
+                    }
+                    ausgeloeste.clear();
+                    if (fehlend) pruefung.neuBeginnen();
+                    for (const auto& f : pruefung.bild(werte)) {
+                        ++einzelne;
+                        if (++gemeldet > 40) continue;
+                        ESP_LOGW(TAG, "Einzelwert %04X: %02X, ein Bild lang %02X, zweite Lesung %02X",
+                                 unsigned(addrs[f.platz] & 65535), unsigned(f.ruhig), unsigned(f.abweichend),
+                                 unsigned(nochmal((ring.zuletzt + 127) & 127, f.platz) & 0xFF));
+                    }
+                    davor = werte;
                 });
                 if(xTaskGetTickCount()-statistik>=pdMS_TO_TICKS(30000)){
                     statistik=xTaskGetTickCount();
-                    ESP_LOGI(TAG,"Bildpuffer: %u gueltig, %u verworfen gesamt: alt=%u kurz=%u Marke=%u Stapel=%u Sperre=%u",
-                             ring.gut,ring.verworfen,ring.alt,ring.kurz,ring.falsch,ring.stapel,ring.gesperrt);
+                    ESP_LOGI(TAG,"Bildpuffer: %u gueltig, %u verworfen gesamt: alt=%u Summe=%u Stapel=%u Sperre=%u unklar=%u",
+                             ring.gut,ring.verworfen,ring.alt,ring.summe,ring.stapel,ring.gesperrt,ring.unklar);
                     ESP_LOGI(TAG,"Auswertung: %u us je Bild, laengste %u us",
                              unsigned(rechenBilder?rechenSumme/rechenBilder:0),unsigned(rechenMax));
-                    ESP_LOGI(TAG,"Pausen: laengste %u ms, Trefferzaehler geloescht: %u",
-                             unsigned(ring.pauseMax),zaehlerGeloescht);
+                    ESP_LOGI(TAG,"Pausen: laengste %u ms, Luecken: %u, Ueberlast: %u Bilder",
+                             unsigned(ring.pauseMax),luecken,ring.ueberlast);
+                    ESP_LOGI(TAG,"Einzelwerte: %u",einzelne);
+                    ESP_LOGI(TAG,"Verworfen: %u ohne Marke, %u falsche Summe, %u uneinig",
+                             ring.ohneMarke,ring.falscheSumme,ring.uneinig);
+                    for(;musterGezeigt<ring.muster.size();++musterGezeigt){
+                        const auto& m=ring.muster[musterGezeigt];
+                        auto hex=[](const Bytes& b){
+                            std::string z; char t[3];
+                            for(uint8_t x:b){std::snprintf(t,sizeof(t),"%02X",unsigned(x)); z+=t;}
+                            return z;
+                        };
+                        ESP_LOGI(TAG,"Muster %u: Marke fehlt %d, Summe falsch %d, ungleich %d",unsigned(musterGezeigt),
+                                 m.ohneMarke,m.falscheSumme,m.ungleich);
+                        ESP_LOGI(TAG,"  erste  %s",hex(m.erste).c_str());
+                        ESP_LOGI(TAG,"  letzte %s",hex(m.letzte).c_str());
+                    }
                     ring.pauseMax=0;
                     rechenBilder=rechenMax=0; rechenSumme=0;
                 }
-            }else{
-                const std::map<int, std::vector<uint8_t>> blocks = snoop.readAll();
-                for (size_t i = 0; i < addrs.size(); ++i) {
-                    werte[i] = 0;
-                    const auto off = mdsnoop::wramOffset(addrs[i]);
-                    if (!off) continue;
-                    const auto it = blocks.find((int)(*off / mdsnoop::kBlockSize));
-                    const size_t idx = *off % mdsnoop::kBlockSize;
-                    if (it != blocks.end() && idx < it->second.size()) werte[i] = it->second[idx];
-                }
-                auswerten();
             }
             // Spielwechsel? Das Build-Byte faellt auf 0, sobald unser Core
             // nicht mehr laeuft; darueber laeuft jeder Spielwechsel.
@@ -721,9 +816,12 @@ private:
                          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                          (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-                basis::LebenszeichenSenden({TAG, spiel_id_, spiel_hash_, std::string()});
+                const std::string rp = praesenz.text(rpLesen, &rpZugriff);
+                if (!rp.empty() && rp != rpZuletzt) ESP_LOGI(TAG, "Rich Presence: %s", rp.c_str());
+                rpZuletzt = rp;
+                basis::LebenszeichenSenden({TAG, spiel_id_, spiel_hash_, rp});
             }
-            vTaskDelay(pdMS_TO_TICKS(ring.p.ring ? 8 : 16));
+            vTaskDelay(pdMS_TO_TICKS(8));
         }
     }
 

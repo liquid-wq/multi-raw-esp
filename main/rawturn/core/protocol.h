@@ -145,6 +145,37 @@ struct ProtSatz {
     uint32_t wert = 0;
 };
 bool LiesProt(const struct Frame& f, bool* luecke, std::vector<ProtSatz>* aus);
+
+// Pruefsumme je Bild. Die Saturn rechnet sie beim Schreiben und legt sie als
+// Satz mit Eintrag kProtSumme vor das Bildende. Aeltere Firmware schickt keine;
+// sobald einmal eine kam, muss jedes Bild eine haben.
+constexpr uint16_t kProtSumme     = 0xFFFE;
+class ProtPruefer {
+public:
+    // Jeder Satz ausser dem Bildende. true: war die Pruefsumme, kein Wert.
+    bool Satz(const ProtSatz& s) {
+        if (s.eintrag == kProtSumme) { soll_ = s.wert; da_ = gesehen_ = true; return true; }
+        const uint32_t kopf = ((uint32_t)s.eintrag << 16) | s.bild;
+        lauf_ = ((lauf_ << 1) | (lauf_ >> 31)) + kopf + s.wert;
+        return false;
+    }
+    // Davor fehlen Datensaetze: dieses Bild ist unvollstaendig.
+    void Luecke() { lauf_ = 0; da_ = false; angeschnitten_ = true; }
+    // Bildende. false: Das Bild ist falsch und darf nicht verwendet werden.
+    bool Ende(uint32_t bild) {
+        const bool gut = da_ ? lauf_ + bild == soll_ : !gesehen_;
+        if (!gut && !angeschnitten_) ++falsch;
+        lauf_ = 0; da_ = angeschnitten_ = false;
+        return gut;
+    }
+    void Neu() { *this = ProtPruefer(); }
+    bool Aktiv() const { return gesehen_; }
+    long falsch = 0;          // vollstaendige Bilder mit falscher Summe
+
+private:
+    uint32_t lauf_ = 0, soll_ = 0;
+    bool da_ = false, gesehen_ = false, angeschnitten_ = false;
+};
 bool LiesProtZeit(const struct Frame& f, uint32_t* letzte_us, uint32_t* max_us);
 
 struct StandAntwort {

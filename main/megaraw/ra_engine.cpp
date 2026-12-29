@@ -1,5 +1,6 @@
 #include "ra_engine.h"
 
+#include <algorithm>
 #include <cctype>
 #include <fstream>
 
@@ -56,6 +57,11 @@ rc_trigger_t* TriggerLesen(const std::string& mem, std::vector<std::max_align_t>
     return s.ausserhalb ? nullptr : t;
 }
 
+void PriorMerken(const rc_memref_value_t* w, void* ud) {
+    auto* l = static_cast<std::vector<const rc_memref_value_t*>*>(ud);
+    if (std::find(l->begin(), l->end(), w) == l->end()) l->push_back(w);
+}
+
 uint8_t AusRamMap(uint32_t phys, void* ud) {
     const auto* ram = static_cast<const RamMap*>(ud);
     const auto it = ram->find(phys);
@@ -77,16 +83,35 @@ std::vector<uint32_t> collect_addresses(const std::vector<std::string>& memaddrs
 AchievementRuntime::AchievementRuntime(const std::string& memaddr) {
     Sammler s;
     trigger_ = TriggerLesen(memaddr, puffer_, s);
+    schutz_.einrichten(trigger_);
 }
 
 void AchievementRuntime::treffer_loeschen() {
-    if (trigger_) rawnes_treffer_loeschen(trigger_);
+    if (!trigger_) return;
+    rawnes_treffer_loeschen(trigger_);
+    schutz_.neu();
+}
+
+void AchievementRuntime::stillstand(uint32_t bilder, Lesen lesen, void* ud) {
+    if (!trigger_ || anfang_) return;
+    Lesezugriff z{lesen, ud};
+    schutz_.stillstand(bilder, &Speicher, &z);
 }
 
 bool AchievementRuntime::update(Lesen lesen, void* ud) {
     if (!trigger_) return false;
     Lesezugriff z{lesen, ud};
-    if (!anfang_) return rc_evaluate_trigger(trigger_, &Speicher, &z, nullptr) == RC_TRIGGER_STATE_TRIGGERED;
+    if (!anfang_ && !offen_.empty()) {
+        const int r = rc_evaluate_trigger(trigger_, &Speicher, &z, nullptr);
+        offen_.erase(std::remove_if(offen_.begin(), offen_.end(),
+                                    [](const rc_memref_value_t* w) { return w->changed != 0; }), offen_.end());
+        // Alle Prior-Werte sind jetzt gesehen: Dieses Bild gilt schon.
+        if (offen_.empty()) return r == RC_TRIGGER_STATE_TRIGGERED;
+        if (trigger_->state == RC_TRIGGER_STATE_TRIGGERED) trigger_->state = RC_TRIGGER_STATE_ACTIVE;
+        treffer_loeschen();
+        return false;
+    }
+    if (!anfang_) return schutz_.bild(&Speicher, &z);
     // Erstes Bild: Werte uebernehmen, sonst gilt der erste Wert als Aenderung.
     // Danach nur feststellen, ob die Bedingung schon erfuellt ist.
     const auto vorher = trigger_->state;
@@ -95,7 +120,9 @@ bool AchievementRuntime::update(Lesen lesen, void* ud) {
     trigger_->state = vorher;
     if (rc_evaluate_trigger(trigger_, &Speicher, &z, nullptr) == RC_TRIGGER_STATE_TRIGGERED)
         trigger_->state = RC_TRIGGER_STATE_ACTIVE;
-    rawnes_treffer_loeschen(trigger_);
+    treffer_loeschen();
+    offen_.clear();
+    rawnes_prior_werte(trigger_, &PriorMerken, &offen_);
     anfang_ = false;
     return false;
 }
@@ -192,5 +219,6 @@ Game build_game_from_patch(long long gid, const std::string& md5, const std::opt
     g.addr_list = std::move(addr_list);
     g.raw_core = raw_core;
     g.n_unsupported = n_unsupported;
+    g.rp_skript = json_get_string(patch, "RichPresencePatch", "");
     return g;
 }

@@ -26,6 +26,15 @@ void Auswerter::trefferLoeschen() {
     for (auto* a : achievements_) a->treffer_loeschen();
 }
 
+void Auswerter::luecke(uint32_t fehlend) {
+    for (auto* a : achievements_) a->luecke(fehlend);
+}
+
+void Auswerter::stillstand(uint32_t bilder, const uint8_t* werte) {
+    werte_ = werte;
+    for (auto* a : achievements_) a->stillstand(bilder, &Auswerter::Lesen, this);
+}
+
 void Auswerter::vorgaengerVergessen() {
     for (auto* a : achievements_) a->vorgaenger_vergessen();
 }

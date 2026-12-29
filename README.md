@@ -17,10 +17,16 @@ stay off. With the OSSC, popups and your achievement list appear right in your
 TV picture. On the NES and the Mega Drive (CORE, PRO to follow), popups can
 also appear without an OSSC if you like, directly in the picture of the console.
 
-**Over-the-air updates (OTA):** Your board updates itself over WiFi, no PC
-needed. Hold one button for 2 seconds, and the new version installs.
+**In-game updates (OTA):** Updating is now as easy as it gets, because it happens
+right in your game. A menu opens on your TV when a new version is ready. Press a
+button on your controller, and the board and the core on the SD card are updated
+over WiFi in one go. No PC needed. Currently on the NES, and coming to all other
+consoles step by step.
 
-![The update message on the TV during an NES game](docs/img/ota-update.gif)
+![The update menu on the TV during an NES game (sped up)](docs/img/update-menu.gif)
+
+**Preparations for a possible Hardcore mode:** This version lays the groundwork.
+Achievements are still unlocked in Softcore mode.
 
 Supported consoles:
 
@@ -85,9 +91,23 @@ one board, each with its own popup choice.
 The setup program puts the MULTI-RAW ESP Settings program on the SD card of the
 EverDrive when it checks the card.
 
+**Your own buttons on the Mega Drive** (CORE, PRO to follow): choose which buttons
+open the in-game menu with the save states. In the EverDrive menu, open **HotKey
+Setup** and set **In-Game Menu SMD**, then go back to the file list with B.
+START + Down stays the default.
+
 ## Updates over the air
 
-Shortly after you start a game, a message on your TV says that an update is
+**On the NES,** the update menu opens by itself during a game when a new version is
+ready. Choose **YES**: the board and the core on the SD card of the EverDrive are
+updated in one go. Then switch the console off and on. If you choose **NO**, the
+menu does not ask again for this version. While an update is ready, you can open
+the menu yourself: hold SELECT + A + B for one second.
+
+If an update is ready when you switch the NES on, the MULTI-RAW ESP Settings
+program opens by itself and asks you there.
+
+**On every console,** the update works with the button on the board. Shortly after you start a game, a message on your TV says that an update is
 ready. It appears directly in the picture on the NES and on the Mega Drive
 (CORE, PRO to follow), and on every console through an OSSC with RAW-BEAM. The MULTI-RAW ESP
 Settings program shows the update, too. On the Mega Drive, press START to go
@@ -104,9 +124,15 @@ If a new version does not start, the board goes back to the previous one. You
 can also start the update in the MULTI-RAW ESP Settings program or with the setup program on
 your PC.
 
-If you already use an older version, install 1.2.1 once with the setup program
-on your PC. After that, updates come over WiFi. Only new
-mappers for the SD card of an EverDrive still come through the setup program.
+**Important, once:** for in-game updates to work from now on, 1.3.0 has to be
+installed with the setup program on your PC first.
+
+1. Connect the board to your PC, start the setup program and click the update.
+2. NES and Mega Drive: set up the SD card of your EverDrive once more in the same
+   program. This puts the new core on the card.
+
+After that, the NES gets everything over WiFi. New cores for the Mega Drive
+currently come through the setup program.
 
 ## Bugs and feedback
 

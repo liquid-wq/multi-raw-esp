@@ -12,8 +12,10 @@
 #include <utility>
 #include <vector>
 #include "json.h"
+#include "luecke.h"
 
 struct rc_trigger_t;
+struct rc_memref_value_t;
 
 // RA nennt die Bytes jedes Worts vertauscht: RA-Adresse 0 liegt auf $FF0001.
 uint32_t ra_byte_to_phys(uint32_t ra_addr);
@@ -34,9 +36,18 @@ public:
     // Verweis (AddAddress), dessen Ziel erst zur Laufzeit feststeht.
     bool unsupported() const { return trigger_ == nullptr; }
 
-    // Bilder fehlen: Trefferzaehler auf 0. Verglichen wird das naechste Bild
+    // Neuer Spielstand: Trefferzaehler auf 0. Verglichen wird das naechste Bild
     // weiter mit dem letzten gueltigen.
     void treffer_loeschen();
+    // Vor dem naechsten Bild fehlen Bilder (Anzahl). Danach loest nichts aus, was
+    // mit allen Bildern nicht ausgeloest haette (luecke.h).
+    void luecke(uint32_t fehlend) {
+        if (!offen_.empty()) anfang_ = true;   // Warten auf Prior-Werte beginnt neu
+        else schutz_.luecke(fehlend);
+    }
+    // Vor dem naechsten Bild stand das Spiel so viele Bilder lang (Ueberlast),
+    // lesen liefert die Werte des letzten Bilds (luecke.h).
+    void stillstand(uint32_t bilder, Lesen lesen, void* ud);
     // Das naechste Bild dient nur als Ausgangswert.
     void vorgaenger_vergessen() { anfang_ = true; }
 
@@ -48,6 +59,10 @@ private:
     std::vector<std::max_align_t> puffer_;
     rc_trigger_t* trigger_ = nullptr;
     bool anfang_ = true;
+    // Beim Einstieg ins laufende Spiel ist der vorherige abweichende Wert (Prior)
+    // unbekannt, bis sich die Adresse aendert. Bis dahin ruht das Achievement.
+    std::vector<const rc_memref_value_t*> offen_;
+    Lueckenschutz schutz_;
 };
 struct AchievementInfo {
     long long id = 0;
@@ -73,6 +88,7 @@ struct Game {
     std::vector<std::pair<uint32_t, int>> addr_list;   // fuer build_stub: (phys-Adresse, nbytes=1)
     long long raw_core = 0;
     long long n_unsupported = 0;
+    std::string rp_skript;                            // Rich Presence, leer = keins
 };
 
 // patch: bereits abgerufene PatchData (z.B. via RaClient::ra_patch). Reine

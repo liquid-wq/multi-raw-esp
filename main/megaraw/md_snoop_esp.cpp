@@ -37,7 +37,9 @@ bool MdSnoop::menuActive() {
 }
 
 void MdSnoop::cpyEnable(bool on, bool ring, int rsz, bool post, bool hint) {
-    int v = on ? (ring ? 0x03 | ((rsz & 3) << 2) : 0x01) | (post ? 0x10 : 0x00) | (hint ? 0x20 : 0x00) : 0x00;
+    // Bit 6 (ab Kern 143): Das Programm kopiert nur schreibend, Lesezugriffe
+    // anderer Teilnehmer landen nicht im Abschnitt. Aeltere Kerne uebergehen es.
+    int v = on ? 0x40 | (ring ? 0x03 | ((rsz & 3) << 2) : 0x01) | (post ? 0x10 : 0x00) | (hint ? 0x20 : 0x00) : 0x00;
     ed_.memwr(base_ + kCpyCtlOffset, Bytes(1, (uint8_t)v));
 }
 
@@ -67,20 +69,20 @@ uint8_t MdSnoop::cpyStatus() {
     return b[0];
 }
 
-void MdSnoop::cpyUpload(const std::vector<uint8_t>& programm) {
+void MdSnoop::cpyUpload(const std::vector<uint8_t>& programm, uint32_t ab) {
     // In Stuecken wie md_romread_esp.
     for (size_t pos = 0; pos < programm.size(); pos += 1024) {
         const size_t n = std::min<size_t>(1024, programm.size() - pos);
-        ed_.memwr(base_ + kCpyOffset + (uint32_t)pos,
+        ed_.memwr(base_ + kCpyOffset + ab + (uint32_t)pos,
                   std::vector<uint8_t>(programm.begin() + (long)pos, programm.begin() + (long)(pos + n)));
     }
 }
 
-std::vector<uint8_t> MdSnoop::cpyRead(uint32_t laenge) {
+std::vector<uint8_t> MdSnoop::cpyRead(uint32_t laenge, uint32_t ab) {
     std::vector<uint8_t> aus;
     for (uint32_t pos = 0; pos < laenge; pos += 1024) {
         const uint32_t n = std::min<uint32_t>(1024, laenge - pos);
-        const auto t = ed_.memrd(base_ + kCpyOffset + pos, n);
+        const auto t = ed_.memrd(base_ + kCpyOffset + ab + pos, n);
         aus.insert(aus.end(), t.begin(), t.end());
     }
     return aus;

@@ -43,6 +43,10 @@ constexpr int      kRingSpeicher  = 8192;
 // Weg W im Bildpuffer ist ueber Adressregister kodiert (3 statt 5 Worte je
 // Befehl) und darf laenger laufen: grosse Sets wie Castlevania (303 Byte).
 constexpr int      kMaxTakteRing  = 8000;
+// Mit Pruefsumme kostet jeder Wert etwas mehr.
+constexpr int      kMaxTakteSumme = 9600;
+constexpr int      kMischenR      = 31;       // Weg R: nach so vielen Bytes die Summe mischen
+constexpr int      kBank2Adr      = 0x3FE000;  // zweite Haelfte des Programmspeichers (ab Build 137)
 // Darunter waehlt der Generator den tiefsten Ring; darueber den Plan mit den
 // wenigsten Takten (Blockkopie fuer dicht liegende Adressen).
 constexpr int      kZielTakte     = 2500;
@@ -73,6 +77,16 @@ struct Programm {
     std::vector<uint16_t> worte2;
     // Erweiterungen (zusatz.h), leer = keine
     std::shared_ptr<zusatz::Info> zusatz;
+    // Pruefsumme ueber alle kopierten Werte (nur Weg W mit Bildpuffer): Die
+    // Konsole summiert, was sie aus dem Work-RAM gelesen hat, und legt die
+    // Summe in den Abschnitt. Startwert ist der Stapelzeiger nach dem Sichern.
+    struct Summenteil { uint16_t pos; uint8_t laenge; };
+    bool     summe    = false;
+    uint32_t summePos = 0;      // Position der Summe (Langwort)
+    int      gesichert = 0;     // Byte der gesicherten Register
+    bool     wegR     = false;  // Summe des Wegs R: je Byte erst drehen, dann addieren, alle 31 Byte mischen
+    std::vector<uint32_t> grenzen;      // Wortpositionen, an denen das Programm teilbar ist
+    std::vector<Summenteil> summenteile;   // in der Reihenfolge der Konsole
 };
 
 class HookCopyError : public std::runtime_error {
@@ -91,7 +105,20 @@ uint32_t pruefstelle(const std::vector<uint32_t>& offs);
 Programm erzeuge(Weg weg, const std::vector<uint32_t>& adressen, bool ring = false, bool post = false,
                   bool hint = false, bool zusatz = false, bool bank2 = false);
 
+// Kopierprogramm mit Bildpuffer und Pruefsumme. Passt es nicht in die erste
+// Haelfte des Programmspeichers, wird die zweite mitbenutzt (zweiteBank, Mapper
+// ab Build 137); danach entfaellt die Erweiterung. Die Pruefsumme entfaellt nie:
+// Passt es auch so nicht, kommt HookCopyError.
+Programm erzeugeGesichert(Weg weg, const std::vector<uint32_t>& adressen, bool post, bool hint, bool zusatz,
+                          bool zweiteBank);
+
+// Stimmen Endmarke und Pruefsumme eines gelesenen Abschnitts? Jeder einzelne
+// falsche, fehlende oder veraltete Wert faellt auf. Ohne Pruefsumme im
+// Programm zaehlt nur die Endmarke.
+bool abschnittStimmt(const Programm& p, const std::vector<uint8_t>& bild);
+
 // Programm als Bytefolge (hoeherwertiges Byte zuerst) zum Hochladen
 std::vector<uint8_t> bytes(const Programm& p);
+std::vector<uint8_t> bytes2(const Programm& p);     // zweite Haelfte, leer = unbenutzt
 
 } // namespace hookcopy

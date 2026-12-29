@@ -6,9 +6,11 @@
 // registry.bin) von der SD-Karte lesen, gegen die Sprungadressen des
 // laufenden Spiels pruefen und ihren RA-Hash bilden; Set holen; die
 // gebrauchten Adressen aus dem Snoop-Fenster lesen und auswerten.
-// Schutz gegen Fehlbuchungen wie am PC (core/Plausibel): eine Abfrage zaehlt
-// nicht, wenn die Build-Kennung nicht stimmt oder alle Werte FF bzw. 00 sind,
-// und ausgewertet wird erst nach drei weiteren plausiblen Abfragen.
+// Ausgewertet wird jedes Bild genau einmal aus dem Bildpuffer des Kerns; fehlt
+// eins, gilt danach der unguenstigste Fall (luecke.h). Aeltere Kerne: laufende Abfrage.
+// Schutz gegen Fehlbuchungen wie am PC: jeder Wert wird doppelt gelesen
+// (ring_leser.h), eine Abfrage zaehlt nicht, wenn die Build-Kennung nicht
+// stimmt, und ausgewertet wird erst nach drei weiteren plausiblen.
 // Rahmen, Anmeldung, Sitzung, Nachbuchen und Rich Presence wie RAW-SNES auf
 // dem Geraet (modul_rawsnes.cpp).
 //
@@ -36,6 +38,7 @@
 #include "basis/buchung.h"
 #include "basis/led_rgb.h"
 #include "basis/ossc.h"
+#include "basis/popup_wahl.h"
 #include "basis/zugang.h"
 #include "basis/leitung.h"
 #include "core/ra.h"
@@ -51,6 +54,12 @@
 #include "rawnes/nes_speicher.h"
 #include "rawnes/scharf.h"
 #include "rawnes/ConditionEngine.h"
+#include "rawnes/ring_leser.h"
+#include "rawnes/bildfolge.h"
+#include "rawnes/ring_form.h"
+#include "rawnes/setauswahl.h"
+#include "rawnes/speicherstand.h"
+#include "rawnes/wram_bank.h"
 
 namespace {
 
@@ -61,6 +70,7 @@ constexpr uint32_t kSnoopBase = 0x1808000;
 constexpr uint32_t kSnoopBaseAlt = 0x1804000;
 constexpr uint32_t kVecOffset = 0x0800;     // $FFF8-$FFFF
 constexpr uint32_t kBuildOffset = 0x0810;   // Build-Kennung, dann Reset-Zaehler
+constexpr uint32_t kWramMarken = 0x4000;    // je Byte von $6000-$7FFF: Bit 0 = beschrieben
 constexpr int kBuildErwartet = 12;          // 11 = aeltere Kerne ohne Bildpuffer
 constexpr int kBuildAlt = 11;
 const char* kRegistry = "EDN8/sysdata/registry.bin";
@@ -106,6 +116,7 @@ struct Ach {
     std::set<uint32_t> noetig;
     bool lesbar = true;     // alle Adressen im Snoop-Fenster
     bool erledigt = false;
+    bool wartet = false;    // braucht Stellen im Modulspeicher, die noch unbekannt sind
 };
 
 struct Spiel {
@@ -299,7 +310,6 @@ private:
                 if (e == Erkannt::Nein) {
                     gesperrt = schluessel;
                     led::zeige(led::Zustand::WartetAufSpiel);
-                    gesperrt = schluessel;
                     continue;
                 }
                 if (e == Erkannt::SpaeterNochmal) {
@@ -325,7 +335,7 @@ private:
     }
 
     // Gestartete Datei vom EverDrive: Pfad aus registry.bin, Datei lesen,
-    // Sprungadressen pruefen, RA-Hash.
+    // Sprungadressen pruefen, RA-Hash (wie worker.cpp:347-393 am PC).
     std::string DateiHash(rawnes_esp::N8& n8, uint32_t fenster, const std::string& schluessel) {
         const std::vector<uint8_t> reg = n8.DateiAnfang(kRegistry, 256);
         std::string pfad;
@@ -550,17 +560,129 @@ private:
         basis::Buchen(std::move(b));
     }
 
+    // Bildpuffer des Kerns: Er kopiert bei jedem Bild die Werte dieser Adressen
+    // in einen Ring (ring_form.h).
+    struct Ring {
+        bool an = false;
+        rawnes::RingForm form;
+        std::vector<uint32_t> adressen;   // Grundadressen in Listenreihenfolge
+        size_t vorher = 0;                // Laenge vor der letzten Erweiterung
+        uint8_t gen = 0;                  // naechstes auszuwertendes Bild
+        int64_t abfrage = 0, bild = 0;    // letzte gueltige Abfrage, letztes neue Bild
+        long bilder = 0, luecken = 0, gestoert = 0;
+        rawnes::Bildfolge folge;          // fehlende Bilder und Bilder ohne NMI
+    };
+
+    static constexpr int kRingVersuche = 5;
+
+    bool RingEinrichten(rawnes_esp::N8& n8, uint32_t fenster, int stand, const std::vector<uint32_t>& alle, Ring* r) {
+        r->an = false;
+        std::set<uint32_t> menge;
+        for (uint32_t a : alle) menge.insert(nes::Grundadresse(a));
+        r->adressen.assign(menge.begin(), menge.end());
+        r->vorher = 0;
+        if (r->adressen.empty() || r->adressen.size() > rawnes::ringPlatz(stand)) return false;
+        r->form = rawnes::ringForm(stand, r->adressen.size());
+        try {
+            const int g = rawnes::ringStarten(
+                [&](uint32_t stelle, uint32_t laenge) { return n8.Lesen(fenster + stelle, laenge); },
+                [&](uint32_t stelle, const std::vector<uint8_t>& d) { n8.Schreiben(fenster + stelle, d); },
+                [](int ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }, r->form, r->adressen);
+            if (g < 0) throw std::runtime_error("kam nicht richtig an");
+            r->gen = (uint8_t)g;
+            r->abfrage = r->bild = JetztMs();
+            r->folge.ohneBezug();
+            r->folge.mitZeit(r->form.zeit);
+            r->an = true;
+            ESP_LOGI(TAG, "Bildgenaue Auswertung: %d Adressen%s.", (int)r->adressen.size(), r->form.gross ? ", grosser Bildpuffer" : "");
+            return true;
+        } catch (const std::exception& e) {
+            ESP_LOGW(TAG, "Bildpuffer: %s -- wird wiederholt.", e.what());
+            return false;
+        }
+    }
+
+    // Passen nicht alle Adressen in den Bildpuffer: so viele offene Achievements
+    // wie moeglich. true = einige bleiben unbeachtet.
+    static bool SetAuswaehlen(Spiel& s, size_t platz) {
+        std::set<uint32_t> alle;
+        std::vector<std::vector<uint32_t>> je;
+        std::vector<Ach*> offen;
+        for (Ach& a : s.achs) {
+            if (!a.lesbar) continue;
+            std::set<uint32_t> g;
+            for (uint32_t x : a.noetig) g.insert(nes::Grundadresse(x));
+            alle.insert(g.begin(), g.end());
+            if (a.erledigt || a.rt->unsupported()) continue;
+            je.emplace_back(g.begin(), g.end());
+            offen.push_back(&a);
+        }
+        if (alle.size() <= platz) return false;
+        // Etwas Platz bleibt fuer Verweisziele, die erst im Spiel feststehen.
+        const auto wahl = setauswahl::waehle(je, [&](const std::vector<uint32_t>& a) { return a.size() + 16 <= platz; });
+        for (Ach& a : s.achs) a.lesbar = false;
+        for (size_t i : wahl) offen[i]->lesbar = true;
+        ESP_LOGW(TAG, "Sehr grosses Set: %d von %d offenen Achievements werden ueberwacht.", (int)wahl.size(), (int)offen.size());
+        return wahl.size() < offen.size();
+    }
+
     // Kehrt zurueck, wenn das Spiel verlassen, gewechselt oder neu geladen wurde.
     void Ueberwachen(rawnes_esp::N8& n8, Spiel& s, uint32_t fenster, int buildErwartet, std::string schluessel) {
+        auto lesen = [&](uint32_t stelle, uint32_t laenge) { return n8.Lesen(fenster + stelle, laenge); };
+        const bool ringKern = buildErwartet >= kBuildErwartet && fenster == kSnoopBase;
+        int stand = 0;
+        if (ringKern) {
+            try {
+                stand = rawnes::kernStandLesen(lesen);
+            } catch (const std::exception&) {
+            }
+        }
+        const size_t platz = rawnes::ringPlatz(stand);
+        const bool gekuerzt = SetAuswaehlen(s, platz);
         std::vector<uint32_t> alle;
         for (const Ach& a : s.achs)
             if (a.lesbar) alle.insert(alle.end(), a.noetig.begin(), a.noetig.end());
+        if (rp_) {
+            // Rich Presence darf ein grosses Set nicht aus dem Bildpuffer draengen.
+            std::set<uint32_t> mit;
+            for (uint32_t a : alle) mit.insert(nes::Grundadresse(a));
+            for (uint32_t a : rp_adressen_) mit.insert(nes::Grundadresse(a));
+            if (mit.size() > platz) {
+                ESP_LOGW(TAG, "Rich Presence: Set zu gross, Achievements gehen vor.");
+                RpAbbauen();
+                rp_adressen_.clear();
+            }
+        }
         alle.insert(alle.end(), rp_adressen_.begin(), rp_adressen_.end());
+        std::sort(alle.begin(), alle.end());
+        alle.erase(std::unique(alle.begin(), alle.end()), alle.end());
         std::vector<Stueck> plan = Leseplan(alle);
+        std::vector<std::vector<uint8_t>> letzte;   // je Stueck die letzte sichere Lesung
         std::set<uint32_t> ziele;
         ESP_LOGI(TAG, "%d Adressen, %d Abfrage(n) je Durchgang.", (int)alle.size(), (int)plan.size());
 
-        std::deque<rawnes::RamMap> warte;   // Abfragefilter wie core/Plausibel
+        // Der Kern sieht nur, was das Spiel schreibt. Ein gespeicherter Stand im
+        // Modulspeicher ist unbekannt, bis das Spiel die Stelle selbst beschreibt.
+        std::set<uint32_t> unbekannt;
+        auto UnbekanntNeu = [&]() {
+            unbekannt.clear();
+            for (const Ach& a : s.achs)
+                if (a.lesbar && !a.erledigt)
+                    for (uint32_t x : a.noetig)
+                        if (x >= 0x6000) unbekannt.insert(x);
+        };
+        auto WartendeNeu = [&]() {
+            for (Ach& a : s.achs)
+                a.wartet = !unbekannt.empty() && std::any_of(a.noetig.begin(), a.noetig.end(),
+                                                             [&](uint32_t x) { return unbekannt.count(x) > 0; });
+        };
+        UnbekanntNeu();
+        WartendeNeu();
+        int64_t markenZeit = 0;
+        uint32_t markenAb = 0;
+
+        struct Wartend { rawnes::RamMap ram; rawnes::Vorher vorher; };
+        std::deque<Wartend> warte;   // Abfragefilter wie core/Plausibel
         rawnes::RamMap prev;
         bool prevDa = false;
         std::set<uint32_t> bestaetigt;
@@ -577,77 +699,112 @@ private:
         bool offen = basis::BuchungenOffen(basis::kModulRawNes) > 0;
         led::zeige(offen ? led::Zustand::Nacharbeit : led::Zustand::Bereit);
 
+        rawnes::Ladewache wache;   // geladene Speicherstaende
+        if (fenster == kSnoopBase) {
+            try {
+                wache.start(lesen);
+            } catch (const std::exception&) {
+            }
+        }
+        rawnes::Bankwache bank;
+        try {
+            bank.start(stand, stand >= rawnes::kStandBank ? 0 : n8.Lesen(rawnes_esp::kCfgBase + 1, 1)[0]);
+        } catch (const std::exception&) {
+            bank.start(stand, 0xF0);
+        }
+        const bool modulspeicher = std::any_of(alle.begin(), alle.end(), [](uint32_t a) { return a >= 0x6000; });
+        bool bankGemeldet = false;
+        Ring ring;
+        // Ausgewertet wird nur, was aus dem Bildpuffer kommt: Einzeln gelesene
+        // Werte gehoeren nicht sicher zum selben Bild. Sie dienen nur der Anzeige.
+        if (ringKern) RingEinrichten(n8, fenster, stand, alle, &ring);
+        rawnes::RamMap anzeige;
+        const int64_t ringSeit = JetztMs();
+        bool kernHinweis = false;
+        int ringVersuche = 0;
+        int64_t ringNochmal = 0;
+        struct RingAus {   // Kern laeuft noch: Bildpuffer abschalten
+            rawnes_esp::N8& n8;
+            Ring& r;
+            uint32_t fenster;
+            int build;
+            ~RingAus() {
+                if (!r.an || !n8.Offen()) return;
+                try {
+                    if (n8.Lesen(fenster + kBuildOffset, 1)[0] == build) n8.Schreiben(fenster + rawnes::kRingSteuerung, {0});
+                } catch (const std::exception&) {
+                }
+            }
+        } ringAus{n8, ring, fenster, buildErwartet};
+        int64_t ringBericht = JetztMs(), dauerMax = 0;
+
         auto Zuruecksetzen = [&]() {
-            for (Ach& a : s.achs) a.rt->reset();
+            for (Ach& a : s.achs) a.rt->neustart();
+            wache.neu();
+            bank.neustart();
             startZeit = JetztMs();
             scharf = false;
             warte.clear();
+            ring.folge.neu();
             prevDa = false;
             bestaetigt.clear();
             warm = false;
             warmSeit = -1;
+            UnbekanntNeu();
+            WartendeNeu();
+        };
+        // Vor dem naechsten Bild wurde ein Speicherstand geladen: Wie bei
+        // RetroAchievements vorgesehen beginnt ohne gespeicherten Fortschritt
+        // alles neu; was schon erfuellt ist, muss erst wieder unerfuellt sein.
+        auto StandGeladen = [&](uint32_t fehlt) {
+            ESP_LOGI(TAG, "Speicherstand geladen -- alle Trefferzaehler beginnen neu.");
+            for (Ach& a : s.achs) a.rt->reset(fehlt);
+            if (rp_) rc_runtime_reset(rp_);
+            // Bei Modulspeicher mit mehreren Baenken nimmt der Kern die Markierung weg.
+            UnbekanntNeu();
+            WartendeNeu();
+        };
+        // Fehlt ein Bild, gilt fuer alles danach der unguenstigste Fall: eine
+        // Luecke kann nur verzoegern, nie ausloesen (luecke.h). Bilder, die noch
+        // auf ihre Freigabe warten, zaehlen ebenfalls als fehlend.
+        auto Luecke = [&](const char* grund, long long bilder) {
+            if (++ring.luecken <= 5) ESP_LOGW(TAG, "Bildluecke (%s) -- unsichere Trefferzaehler beginnen neu.", grund);
+            ring.folge.fehlen(bilder);
+            for (const Wartend& w : warte) {
+                ring.folge.fehlen(1 + w.vorher.fehlt + w.vorher.still);
+                wache.zurueck(w.vorher.geladen);
+            }
+            warte.clear();
+        };
+        auto MarkenLesen = [&]() {
+            if (unbekannt.empty() || JetztMs() - markenZeit < 200) return;
+            markenZeit = JetztMs();
+            auto von = unbekannt.lower_bound(markenAb);
+            if (von == unbekannt.end()) von = unbekannt.begin();
+            const uint32_t ab = *von;
+            uint32_t bis = ab;
+            for (auto it = von; it != unbekannt.end() && *it < ab + 256; ++it) bis = *it;
+            markenAb = bis + 1;
+            std::vector<uint8_t> marken;
+            if (!rawnes::ruhigLesen(lesen, kWramMarken + (ab - 0x6000), bis - ab + 1, {}, marken)) return;
+            for (uint32_t x = ab; x <= bis; ++x)
+                if (marken[x - ab] & 1) unbekannt.erase(x);
+            WartendeNeu();
         };
 
-        while (!Weg()) {
-            rawnes::RamMap ram;
-            int build = -1;
-            try {
-                // Build-Kennung und Reset-Zaehler (0x0810, 0x0811)
-                const std::vector<uint8_t> k = n8.Lesen(fenster + kBuildOffset, 2);
-                build = k[0];
-                if (resetZaehler >= 0 && k[1] != resetZaehler && build == buildErwartet) {
-                    ESP_LOGI(TAG, "Spiel wurde neu gestartet -- Achievement-Zustand zurueckgesetzt.");
-                    Zuruecksetzen();
+        // Ein Bild auswerten.
+        std::set<uint32_t> neueZiele;
+        auto Auswerten = [&](rawnes::RamMap ram, rawnes::Vorher vorher) {
+            bank.entfernen(ram);
+            if (vorher.geladen) StandGeladen((uint32_t)(vorher.fehlt + vorher.still));
+            else if (prevDa && (vorher.fehlt || vorher.still)) {
+                for (Ach& a : s.achs) {
+                    if (a.erledigt || !a.lesbar || a.rt->unsupported()) continue;
+                    if (vorher.fehlt) a.rt->luecke((uint32_t)vorher.fehlt);
+                    else a.rt->stillstand((uint32_t)vorher.still, prev);
                 }
-                if (build == buildErwartet) resetZaehler = k[1];
-                for (const Stueck& st : plan) {
-                    const std::vector<uint8_t> d = n8.Lesen(fenster + st.stelle, st.laenge);
-                    for (uint32_t i = 0; i < st.laenge && i < d.size(); ++i)
-                        if (st.adressen[i] != 0xFFFFFFFF) ram[st.adressen[i]] = d[i];
-                }
-                nes::SpiegelErgaenzen(alle, ram);
-                // Spielwechsel: andere Sprungadressen
-                if (JetztMs() - infoZeit >= kInfoAbstandMs && build == buildErwartet) {
-                    infoZeit = JetztMs();
-                    const std::vector<uint8_t> v = n8.Lesen(fenster + kVecOffset, 8);
-                    const std::string jetzt_da = Hex(v.data() + 2, 6);
-                    if (rawnes_esp::KennungErgaenzt(schluessel, jetzt_da)) {
-                        ESP_LOGI(TAG, "Sprungadressen vollstaendig: [%s].", jetzt_da.c_str());
-                        schluessel = jetzt_da;
-                    } else if (jetzt_da != schluessel) {
-                        ESP_LOGI(TAG, "Anderes Spiel.");
-                        return;
-                    }
-                }
-            } catch (const std::exception&) {
-                build = -1;   // wie unplausibel behandeln
             }
-
-            const std::string grund = ImMenue(n8) ? std::string("EverDrive-Menue")
-                                                  : UnplausibelGrund(build, buildErwartet, ram);
-            if (!grund.empty()) {
-                warte.clear();
-                if (++unplausibel == 1)
-                    ESP_LOGW(TAG, "Unplausible Werte (%s) -- nicht ausgewertet. Konsole aus oder Spiel verlassen?",
-                             grund.c_str());
-                if (unplausibel == kUnplausibelStopp && grund == "00") Zuruecksetzen();
-                if (rawnes_esp::SpielVerlassen(grund, unplausibel, kUnplausibelStopp)) {
-                    ESP_LOGI(TAG, "Kein Spiel mehr erkannt.");
-                    return;
-                }
-                vTaskDelay(pdMS_TO_TICKS(50));
-                continue;
-            }
-            unplausibel = 0;
-            warte.push_back(std::move(ram));
-            if ((int)warte.size() <= kAuswerteVerzoegerung) {
-                vTaskDelay(pdMS_TO_TICKS(50));
-                continue;
-            }
-            ram = std::move(warte.front());
-            warte.pop_front();
-
-            if (prevDa) {
+            if (prevDa && !vorher.geladen) {
                 for (const auto& kv : ram) {
                     auto p = prev.find(kv.first);
                     if (p != prev.end() && p->second != kv.second) bestaetigt.insert(kv.first);
@@ -671,9 +828,12 @@ private:
             if (scharf && prevDa) {
                 // Ziele von Verweisen (AddAddress) stehen erst zur Laufzeit fest:
                 // was eine Bedingung vermisst, wird ab der naechsten Abfrage gelesen.
-                std::set<uint32_t> neueZiele;
                 for (Ach& a : s.achs) {
                     if (a.erledigt || !a.lesbar || a.rt->unsupported()) continue;
+                    if (a.wartet) {
+                        a.rt->vorlauf(ram);
+                        continue;
+                    }
                     const bool ausgeloest = a.rt->update(ram, &prev);
                     for (uint32_t z : a.rt->fehlende())
                         if (SnoopStelle(z) && !ziele.count(z)) neueZiele.insert(z);
@@ -681,31 +841,268 @@ private:
                         a.erledigt = true;
                         led::feier();
                         basis::OsscZeigen(a.titel, a.beschreibung, a.punkte);
-                        einblendung_.Zeigen(a.titel, "Achievement unlocked - " + std::to_string(a.punkte) +
-                                                   (a.punkte == 1 ? " point" : a.punkte < 100 ? " points" : " pts"), 260);
+                        einblendung_.Zeigen(a.titel, "Achievement - " + std::to_string(a.punkte) + (a.punkte == 1 ? " point" : " points"), 260);
                         try {
-                            einblendung_.Pflegen(n8, fenster, build, warm);
+                            einblendung_.Pflegen(n8, fenster, buildErwartet, warm);
                         } catch (const std::exception&) {
                         }
                         Buchen(s, a);
                         ListeMelden(s);
                     }
                 }
-                if (!neueZiele.empty()) {
-                    ziele.insert(neueZiele.begin(), neueZiele.end());
-                    alle.insert(alle.end(), neueZiele.begin(), neueZiele.end());
-                    plan = Leseplan(alle);
-                    ESP_LOGI(TAG, "%d Verweisziele dazu, %d Abfrage(n) je Durchgang.", (int)neueZiele.size(), (int)plan.size());
+            }
+            prev = std::move(ram);
+            prevDa = true;
+        };
+
+        // Neue Eintraege hinter die Liste schreiben, erst danach die Anzahl
+        // erhoehen: der Bildpuffer laeuft dabei weiter. Reicht der kleine
+        // Bildpuffer nicht mehr, wird der grosse eingerichtet.
+        auto ZieleErgaenzen = [&]() {
+            std::vector<uint32_t> neu;
+            for (uint32_t z : neueZiele) {
+                if (z >= 0x6000) {   // nie beschrieben: kein echter Wert
+                    std::vector<uint8_t> m;
+                    try {
+                        if (!rawnes::ruhigLesen(lesen, kWramMarken + (z - 0x6000), 1, {}, m) || !(m[0] & 1)) continue;
+                    } catch (const std::exception&) {
+                        break;
+                    }
                 }
+                if (neu.size() < 16) neu.push_back(z);
+            }
+            neueZiele.clear();   // was noch fehlt, meldet das naechste Bild wieder
+            const size_t ab = ring.adressen.size();
+            if (ab + neu.size() > platz) neu.resize(platz - ab);
+            if (neu.empty()) return;
+            if (ab + neu.size() > ring.form.hoechstens()) {
+                ring.an = false;      // die Schleife richtet ihn mit allen Adressen neu ein
+                ringNochmal = 0;
+            } else {
+                try {
+                    auto schreiben = [&](uint32_t stelle, const std::vector<uint8_t>& d) { n8.Schreiben(fenster + stelle, d); };
+                    if (!rawnes::ringListeSchreiben(lesen, schreiben, neu, ab)) return;
+                    rawnes::ringAnzahlSchreiben(schreiben, ring.form, ab + neu.size());
+                    ring.vorher = ab;
+                    ring.adressen.insert(ring.adressen.end(), neu.begin(), neu.end());
+                } catch (const std::exception&) {
+                    return;
+                }
+            }
+            ziele.insert(neu.begin(), neu.end());
+            alle.insert(alle.end(), neu.begin(), neu.end());
+            plan = Leseplan(alle);
+            letzte.clear();
+            ESP_LOGI(TAG, "%d Verweisziele dazu.", (int)neu.size());
+        };
+
+        while (!Weg()) {
+            std::vector<Wartend> bilder;
+            int build = -1;
+            bool menue = false, neuerStart = false;
+            std::string grund;
+            try {
+                // Build-Kennung und Reset-Zaehler (0x0810, 0x0811)
+                const std::vector<uint8_t> k = n8.Lesen(fenster + kBuildOffset, 2);
+                build = k[0];
+                // Eine einzelne falsche Lesung heisst nicht, dass der Kern weg ist.
+                if (build != buildErwartet) build = n8.Lesen(fenster + kBuildOffset, 1)[0];
+                if (resetZaehler >= 0 && k[1] != resetZaehler && build == buildErwartet &&
+                    n8.Lesen(fenster + kBuildOffset, 2) == k) {
+                    ESP_LOGI(TAG, "Spiel wurde neu gestartet -- Achievement-Zustand zurueckgesetzt.");
+                    Zuruecksetzen();
+                    neuerStart = true;
+                    resetZaehler = k[1];
+                }
+                if (build == buildErwartet && resetZaehler < 0) resetZaehler = k[1];
+                menue = ImMenue(n8);
+                const bool ringGeht = ringKern && !ring.adressen.empty() && ring.adressen.size() <= platz;
+                if (!ring.an && ringGeht && build == buildErwartet && !menue && JetztMs() >= ringNochmal) {
+                    const int64_t seit = ring.abfrage;
+                    if (RingEinrichten(n8, fenster, stand, alle, &ring)) {
+                        ringVersuche = 0;
+                        wache.uebernehmen();
+                        Luecke("Bildpuffer neu eingerichtet", (JetztMs() - seit) / 16 + 1);
+                    } else {
+                        ringNochmal = JetztMs() + (++ringVersuche < kRingVersuche ? 300 : 2000);
+                    }
+                }
+                if (ring.an && build == buildErwartet && !menue) {
+                    const double zeitVor = esp_timer_get_time() / 1000.0;
+                    const int nummer = rawnes::ringNummerLesen(lesen, rawnes::kRingSteuerung, ring.gen);
+                    const double zeitNach = esp_timer_get_time() / 1000.0;
+                    if (nummer < 0 || !rawnes::ringNummerMoeglich((uint8_t)(nummer - ring.gen), JetztMs() - ring.abfrage)) {   // kein sicherer Stand: dieselben Bilder gleich noch einmal
+                        ++ring.gestoert;
+                        vTaskDelay(pdMS_TO_TICKS(5));
+                        continue;
+                    }
+                    std::vector<uint8_t> ersatz{0};
+                    if (!wache.abfragen(lesen) || !bank.abfragen(lesen) || (ring.form.zeit && !rawnes::ruhigLesen(lesen, rawnes::kRingErsatz, 1, {}, ersatz))) {
+                        ++ring.gestoert;
+                        vTaskDelay(pdMS_TO_TICKS(5));
+                        continue;
+                    }
+                    if (ring.form.zeit) ring.folge.ersatz(ersatz[0]);
+                    const uint8_t gen = (uint8_t)nummer;
+                    const int64_t pause = JetztMs() - ring.abfrage;
+                    if (pause >= rawnes::kRingPauseMs) ring.folge.ohneBezug();
+                    // Waehrend das Menue des EverDrive offen ist, steht das Spiel: Es fehlt nichts.
+                    if (wache.pause()) ring.folge.ohneBezug();
+                    else ring.folge.nummer(zeitVor, zeitNach, gen);
+                    uint8_t neu = (uint8_t)(gen - ring.gen);
+                    if (neuerStart) {   // Bilder aus der Zeit vor dem Neustart zaehlen nicht
+                        neu = 0;
+                        ring.gen = gen;
+                    } else if (neu >= ring.form.bilder() || pause >= rawnes::kRingPauseMs) {
+                        wache.uebernehmen();
+                        Luecke("Ring uebergelaufen", pause >= rawnes::kRingPauseMs ? pause / 16 : neu);
+                        neu = 0;
+                        ring.gen = gen;
+                        ring.bild = JetztMs();
+                    }
+                    ring.abfrage = JetztMs();
+                    if (neu) ring.bild = JetztMs();
+                    for (; neu; --neu, ++ring.gen) {
+                        if (!wache.bild(ring.gen)) {
+                            ring.folge.fehlen(1);
+                            continue;
+                        }
+                        std::vector<uint8_t> w;
+                        uint16_t zeit = 0;
+                        rawnes::BildLage lage = rawnes::ringBildLesen(
+                            lesen, ring.form.abschnitt(ring.gen), ring.gen,
+                            {(uint32_t)ring.adressen.size(), (uint32_t)ring.vorher}, w,
+                            ring.form.zeit ? &zeit : nullptr);
+                        // Nach 256 Bildern kehrt dieselbe Bildnummer wieder.
+                        if (lage == rawnes::BildLage::Gut && JetztMs() - ring.abfrage >= rawnes::kRingPauseMs)
+                            lage = rawnes::BildLage::Weg;
+                        if (lage != rawnes::BildLage::Gut) {
+                            if (lage == rawnes::BildLage::Gestoert) ++ring.gestoert;
+                            for (const Wartend& b : bilder) {
+                                ring.folge.fehlen(1 + b.vorher.fehlt + b.vorher.still);
+                                wache.zurueck(b.vorher.geladen);
+                            }
+                            bilder.clear();
+                            Luecke(lage == rawnes::BildLage::Gestoert ? "Lesefehler" : "Bild ueberschrieben", 1);
+                            continue;
+                        }
+                        if (ring.form.zeit) ring.folge.zeit(zeit);
+                        rawnes::RamMap ram;
+                        for (size_t i = 0; i < w.size(); ++i) ram[ring.adressen[i]] = w[i];
+                        nes::SpiegelErgaenzen(alle, ram);
+                        bilder.push_back({std::move(ram), ring.folge.naechstes()});
+                        bilder.back().vorher.geladen = wache.nimm();
+                        ++ring.bilder;
+                    }
+                    if (JetztMs() - ring.bild > 2000) {
+                        // Seit 2 s kein Bild: Ladebild ohne NMI, oder der Kern wurde neu geladen.
+                        ring.bild = JetztMs();
+                        if (!(n8.Lesen(fenster + rawnes::kRingZustand, 1)[0] & 1)) {
+                            Luecke("Bildpuffer war aus", 120);
+                            ringVersuche = 0;
+                            ringNochmal = 0;
+                            RingEinrichten(n8, fenster, stand, alle, &ring);
+                        }
+                    }
+                } else if (!ring.an && !menue && (!ringGeht || ringVersuche >= kRingVersuche)) {
+                    // Nur fuer Rich Presence und um das Ende des Spiels zu erkennen.
+                    rawnes::RamMap ram;
+                    letzte.resize(plan.size());
+                    // Laeuft dabei die Savestate-Routine, steht ihr Inhalt im Speicher.
+                    bool sicher = wache.abfragen(lesen) && !wache.pause();
+                    for (size_t n = 0; sicher && n < plan.size(); ++n) {
+                        const Stueck& st = plan[n];
+                        std::vector<uint8_t> d;
+                        if (!rawnes::ruhigLesen(lesen, st.stelle, st.laenge, letzte[n], d)) { sicher = false; break; }
+                        for (uint32_t i = 0; i < st.laenge; ++i)
+                            if (st.adressen[i] != nes::kLuecke) ram[st.adressen[i]] = d[i];
+                        letzte[n] = std::move(d);
+                    }
+                    nes::SpiegelErgaenzen(alle, ram);
+                    grund = UnplausibelGrund(build, buildErwartet, ram);
+                    if (sicher && (!wache.abfragen(lesen) || wache.pause())) sicher = false;
+                    if (sicher) anzeige = std::move(ram);
+                    else grund.clear();   // Abfrage zaehlt nicht
+                }
+                if (build == buildErwartet && !menue) MarkenLesen();
+                // Spielwechsel: andere Sprungadressen
+                if (JetztMs() - infoZeit >= kInfoAbstandMs && build == buildErwartet) {
+                    infoZeit = JetztMs();
+                    const std::vector<uint8_t> v = n8.Lesen(fenster + kVecOffset, 8);
+                    const std::string jetzt_da = Hex(v.data() + 2, 6);
+                    if (rawnes_esp::KennungErgaenzt(schluessel, jetzt_da)) {
+                        ESP_LOGI(TAG, "Sprungadressen vollstaendig: [%s].", jetzt_da.c_str());
+                        schluessel = jetzt_da;
+                    } else if (jetzt_da != schluessel && n8.Lesen(fenster + kVecOffset, 8) == v) {
+                        ESP_LOGI(TAG, "Anderes Spiel.");
+                        return;
+                    }
+                }
+            } catch (const std::exception&) {
+                build = -1;   // wie unplausibel behandeln
+            }
+
+            if (menue) grund = "EverDrive-Menue";
+            else if (grund.empty()) grund = UnplausibelGrund(build, buildErwartet, rawnes::RamMap());
+            if (!grund.empty()) {
+                // Schon geholte Bilder zaehlen nicht mehr.
+                for (const Wartend& b : bilder) {
+                    ring.folge.fehlen(1 + b.vorher.fehlt + b.vorher.still);
+                    wache.zurueck(b.vorher.geladen);
+                }
+                if (ring.an && (!bilder.empty() || !warte.empty())) Luecke(grund.c_str(), 0);
+                warte.clear();
+                if (++unplausibel == 1)
+                    ESP_LOGW(TAG, "Unplausible Werte (%s) -- nicht ausgewertet. Konsole aus oder Spiel verlassen?",
+                             grund.c_str());
+                if (unplausibel == kUnplausibelStopp && grund == "00") Zuruecksetzen();
+                if (rawnes_esp::SpielVerlassen(grund, unplausibel, kUnplausibelStopp)) {
+                    ESP_LOGI(TAG, "Kein Spiel mehr erkannt.");
+                    return;
+                }
+                vTaskDelay(pdMS_TO_TICKS(50));
+                continue;
+            }
+            unplausibel = 0;
+            const int64_t t0 = JetztMs();
+            for (Wartend& b : bilder) {
+                warte.push_back(std::move(b));
+                if ((int)warte.size() <= kAuswerteVerzoegerung) continue;
+                Wartend reif = std::move(warte.front());
+                warte.pop_front();
+                Auswerten(std::move(reif.ram), reif.vorher);
+            }
+            dauerMax = std::max(dauerMax, JetztMs() - t0);
+            if (!neueZiele.empty()) ZieleErgaenzen();
+            if (ring.an && JetztMs() - ringBericht >= 60000) {
+                ESP_LOGI(TAG, "Bildpuffer: %ld Bilder, %ld Luecken, %ld gestoert, %lld ohne NMI, Auswertung hoechstens %lld ms je Durchgang.",
+                         ring.bilder, ring.luecken, ring.gestoert, ring.folge.stillGesamt(), dauerMax);
+                ringBericht = JetztMs();
+                dauerMax = 0;
             }
             try {
                 einblendung_.Pflegen(n8, fenster, build, warm);
             } catch (const std::exception& e) {
                 ESP_LOGW(TAG, "Einblendung nicht gesendet: %s", e.what());
             }
-            if (rp_) rc_runtime_do_frame(rp_, RpEreignis, RpLesen, &ram, nullptr);
-            prev = ram;
-            prevDa = true;
+            const rawnes::RamMap& rpRam = prevDa ? prev : anzeige;
+            if (rp_ && !rpRam.empty()) rc_runtime_do_frame(rp_, RpEreignis, RpLesen, const_cast<rawnes::RamMap*>(&rpRam), nullptr);
+
+            // Dieser Kern reicht fuer das Spiel nicht: einmal darauf hinweisen.
+            if (bank.mehrere() && modulspeicher && !bankGemeldet) {
+                bankGemeldet = true;
+                ESP_LOGW(TAG, "Mehrere Baenke im Modulspeicher -- Achievements mit Adressen ab $6000 werden nicht ausgewertet.");
+            }
+            if (!kernHinweis &&
+                ((stand < rawnes::kStandGross &&
+                  (!ringKern || gekuerzt || (!ring.bilder && JetztMs() - ringSeit > 10000))) ||
+                 (stand < rawnes::kStandBank && bank.mehrere() && modulspeicher))) {
+                kernHinweis = true;
+                ESP_LOGW(TAG, "Der NES-Kern auf der SD-Karte ist zu alt fuer dieses Spiel -- %s.",
+                         gekuerzt || bank.mehrere() ? "nicht alle Achievements werden ueberwacht" : "es wird nicht ausgewertet");
+                basis::OsscMeldung("NES mapper update needed", "Use the MULTI-RAW setup tool");
+                einblendung_.Zeigen("NES mapper update needed", "Use the MULTI-RAW setup tool", 260);
+            }
 
             // Gebucht wird im Hintergrund; hier nur die Anzeige.
             if (const int n = basis::BuchungenOffen(basis::kModulRawNes); (n > 0) != offen) {
@@ -725,11 +1122,11 @@ private:
             }
             if (!sitzung_offen_ && jetzt - ping_zuletzt >= 120000) {
                 ping_zuletzt = jetzt;
-                const std::string rp = RpText(ram);
+                const std::string rp = rpRam.empty() ? std::string() : RpText(rpRam);
                 ESP_LOGI(TAG, "Lebenszeichen an RA: \"%s\"", rp.c_str());
                 basis::LebenszeichenSenden({TAG, (uint32_t)s.gid, s.md5, rp});
             }
-            vTaskDelay(pdMS_TO_TICKS(50));
+            vTaskDelay(pdMS_TO_TICKS(ring.an ? 20 : 50));
         }
     }
 
@@ -739,7 +1136,6 @@ private:
     int cache_sets_ = 0;
     int64_t cache_seit_ = 0;
     long long cache_letztes_ = 0;
-
     basis::NeuesGeraet geraet_;
     Anmeldung anmeldung_;
     basis::Leitung leitung_;

@@ -187,6 +187,7 @@ bool PopupWahlSpeichern(int bitnr, int wahl) {
 }
 
 void PopupKonsole(uint32_t modul_bit) { s_popup_konsole.store(modul_bit); }
+uint32_t LaufendeKonsole() { return s_popup_konsole.load(); }
 
 bool PopupOsscErlaubt() { return PopupOsscErlaubt(PopupAlle(), s_popup_konsole.load(), ModuleLaden()); }
 

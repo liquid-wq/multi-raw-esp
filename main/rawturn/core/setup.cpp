@@ -7,13 +7,13 @@
 
 #include "core/i18n.h"
 #include "core/mailbox.h"
+#include "auswertung/praesenz.h"
+#include "auswertung/satz_auswertung.h"
 #include "md5.h"
 
 extern "C" {
-#include "rc_runtime.h"
 #include "rc_runtime_types.h"
 #include "rc_consoles.h"
-#include "rc_internal.h"
 }
 
 namespace core {
@@ -122,50 +122,6 @@ std::string HashAusKopf(const uint8_t* roh512) {
 
 namespace {
 
-// Wie viele Bytes ein Speicherzugriff dieser Groesse liest.
-int BytesJeGroesse(uint8_t groesse) {
-    switch (groesse) {
-        case RC_MEMSIZE_16_BITS: case RC_MEMSIZE_16_BITS_BE:
-            return 2;
-        case RC_MEMSIZE_24_BITS: case RC_MEMSIZE_24_BITS_BE:
-            return 3;
-        case RC_MEMSIZE_32_BITS: case RC_MEMSIZE_32_BITS_BE:
-        case RC_MEMSIZE_FLOAT: case RC_MEMSIZE_FLOAT_BE:
-        case RC_MEMSIZE_MBF32: case RC_MEMSIZE_MBF32_LE:
-        case RC_MEMSIZE_DOUBLE32: case RC_MEMSIZE_DOUBLE32_BE:
-            return 4;
-        default:
-            return 1;
-    }
-}
-
-// Jedes gelesene Byte aufnehmen, nicht nur die Startadresse. Ein 16- oder
-// 32-Bit-Wert, der ueber eine Wortgrenze reicht, fehlte sonst zur Haelfte.
-void SammleAusOperand(const rc_operand_t& op, std::set<uint32_t>* aus) {
-    switch (op.type) {
-        case RC_OPERAND_ADDRESS:
-        case RC_OPERAND_DELTA:
-        case RC_OPERAND_PRIOR:
-        case RC_OPERAND_BCD:
-        case RC_OPERAND_INVERTED:
-            if (op.value.memref) {
-                const uint32_t a = op.value.memref->address;
-                const int n = BytesJeGroesse(op.value.memref->value.size);
-                for (int i = 0; i < n; ++i) aus->insert(a + (uint32_t)i);
-            }
-            break;
-        default: break;
-    }
-}
-
-void SammleAusCondset(const rc_condset_t* cs, std::set<uint32_t>* aus) {
-    for (; cs; cs = cs->next)
-        for (const rc_condition_t* c = cs->conditions; c; c = c->next) {
-            SammleAusOperand(c->operand1, aus);
-            SammleAusOperand(c->operand2, aus);
-        }
-}
-
 // RA-Adresse -> physische SH-2-Adresse, aus rcheevos' eigener Tabelle.
 bool NachPhysisch(uint32_t ra, uint32_t* phys) {
     const rc_memory_regions_t* mr = rc_console_memory_regions(RC_CONSOLE_SATURN);
@@ -182,64 +138,41 @@ bool NachPhysisch(uint32_t ra, uint32_t* phys) {
 
 }  // namespace
 
-std::vector<uint32_t> WatchAdressen(const std::vector<RaAchievement>& achievements,
-                                    int* nicht_abbildbar) {
-    if (nicht_abbildbar) *nicht_abbildbar = 0;
-
-    rc_runtime_t rt;
-    rc_runtime_init(&rt);
-
-    std::set<uint32_t> ra_adressen;
-    for (const RaAchievement& a : achievements) {
-        if (a.definition.empty()) { if (nicht_abbildbar) ++*nicht_abbildbar; continue; }
-        if (rc_runtime_activate_achievement(&rt, a.id, a.definition.c_str(), nullptr, 0) != RC_OK) {
-            if (nicht_abbildbar) ++*nicht_abbildbar;
-            continue;
-        }
-    }
-    for (uint32_t i = 0; i < rt.trigger_count; ++i) {
-        const rc_trigger_t* t = rt.triggers[i].trigger;
-        if (!t) continue;
-        SammleAusCondset(t->requirement, &ra_adressen);
-        SammleAusCondset(t->alternative, &ra_adressen);
-    }
-    rc_runtime_destroy(&rt);
-
-    // Auf 4-Byte-Worte runden und zusammenfassen. Der Hook liest jeden Eintrag
-    // als ganzes Wort; eine unausgerichtete Adresse waere ein SH-2-Busfehler.
-    // Die Vertauschung der Bytepaare (siehe RaAuswertung) bleibt innerhalb
-    // eines 16-Bit-Worts und aendert das 4-Byte-Wort nicht.
+// Auf 4-Byte-Worte runden und zusammenfassen. Der Hook liest jeden Eintrag als
+// ganzes Wort; eine unausgerichtete Adresse waere ein SH-2-Busfehler. Die
+// Vertauschung der Bytepaare (siehe satz_auswertung.cpp) bleibt innerhalb eines
+// 16-Bit-Worts und aendert das 4-Byte-Wort nicht.
+static std::vector<uint32_t> Worte(const std::set<uint32_t>& ra_adressen) {
     std::set<uint32_t> worte;
     for (uint32_t ra : ra_adressen) {
         uint32_t phys = 0;
-        if (!NachPhysisch(ra, &phys)) continue;
-        worte.insert(phys & ~3u);
+        if (NachPhysisch(ra, &phys)) worte.insert(phys & ~3u);
     }
     return std::vector<uint32_t>(worte.begin(), worte.end());
 }
 
-std::vector<uint32_t> PraesenzAdressen(const std::string& skript) {
-    std::set<uint32_t> worte;
-    if (skript.empty()) return {};
-    rc_runtime_t rt;
-    rc_runtime_init(&rt);
-    bool ok = rc_runtime_activate_richpresence(&rt, skript.c_str(), nullptr, 0) == RC_OK;
-    if (ok && rt.memrefs) {
-        for (const rc_modified_memref_list_t* l = &rt.memrefs->modified_memrefs; l; l = l->next)
-            for (int i = 0; i < l->count; ++i)
-                if (l->items[i].modifier_type == RC_OPERATOR_INDIRECT_READ) ok = false;
-        for (const rc_memref_list_t* l = &rt.memrefs->memrefs; l; l = l->next)
-            for (int i = 0; i < l->count; ++i) {
-                const int n = BytesJeGroesse(l->items[i].value.size);
-                for (int k = 0; k < n; ++k) {
-                    uint32_t phys = 0;
-                    if (NachPhysisch(l->items[i].address + (uint32_t)k, &phys)) worte.insert(phys & ~3u);
-                }
-            }
+std::vector<uint32_t> WatchAdressen(const std::vector<RaAchievement>& achievements,
+                                    int* nicht_abbildbar, std::vector<uint32_t>* ziele) {
+    int abgelehnt = 0;
+    saturn::Speicherstellen s;
+    for (const RaAchievement& a : achievements) {
+        saturn::Speicherstellen e;
+        if (!saturn::StellenSammeln(a.definition, &e)) { ++abgelehnt; continue; }
+        s.fest.insert(e.fest.begin(), e.fest.end());
+        s.ziele.insert(e.ziele.begin(), e.ziele.end());
     }
-    rc_runtime_destroy(&rt);
-    if (!ok) return {};
-    return std::vector<uint32_t>(worte.begin(), worte.end());
+    if (nicht_abbildbar) *nicht_abbildbar = abgelehnt;
+    if (ziele) *ziele = Worte(s.ziele);
+    return Worte(s.fest);
+}
+
+std::vector<uint32_t> PraesenzAdressen(const std::string& skript, std::vector<uint32_t>* ziele,
+                                       bool* lesbar) {
+    saturn::Speicherstellen s;
+    const bool ok = saturn::PraesenzStellen(skript, &s);
+    if (lesbar) *lesbar = ok;
+    if (ziele) *ziele = Worte(s.ziele);
+    return Worte(s.fest);
 }
 
 // Aus einem Achievement-Satz die kompletten M_-Zeilen erzeugen.
@@ -248,10 +181,11 @@ static void ZeilenBauenMit(const std::vector<RaAchievement>& achievements,
     int nicht_abbildbar = 0;
     std::vector<uint32_t> watch = WatchAdressen(achievements, &nicht_abbildbar);
 
-    e->watch = (int)watch.size();
     e->achievements = (int)achievements.size();
     for (uint32_t a : dazu)
         if (std::find(watch.begin(), watch.end(), a) == watch.end()) watch.push_back(a);
+    e->watch = (int)watch.size();
+    e->beobachtet = watch;
 
     // In die Mailbox gehen die Watch-Adressen des Achievement-Sets und, als
     // letzter Eintrag, das Statuswort der Hardcore-Sperre. Die Frage „welches
@@ -351,18 +285,89 @@ static void ZeilenBauenMit(const std::vector<RaAchievement>& achievements,
     }
 }
 
-static void ZeilenBauen(const std::vector<RaAchievement>& achievements, SetupErgebnis* e,
-                        bool sperre, const std::string& praesenz) {
-    const std::vector<uint32_t> dazu = PraesenzAdressen(praesenz);
-    if (!dazu.empty()) {
-        SetupErgebnis mit = *e;
-        ZeilenBauenMit(achievements, dazu, &mit, sperre);
-        if (mit.installierbar) {
-            mit.praesenz = true;
-            *e = std::move(mit);
-            return;
-        }
+// Auswahl fuer Sets, die nicht ganz in den Satz passen: moeglichst viele
+// Achievements, jedes mit allen seinen Adressen. Aufgenommen wird immer das,
+// welches die wenigsten zusaetzlichen Worte braucht. Die uebrigen wertet
+// SatzAuswertung nicht aus, sie loesen also auch nicht falsch aus. Geschaffte
+// brauchen keinen Platz mehr; dafuer ruecken weitere nach.
+static std::vector<RaAchievement> Auswahl(const std::vector<RaAchievement>& alle, size_t platz) {
+    std::vector<std::vector<uint32_t>> bedarf(alle.size());
+    std::vector<bool> offen(alle.size(), false);
+    for (size_t i = 0; i < alle.size(); ++i) {
+        std::vector<uint32_t> ziele;
+        int abgelehnt = 0;
+        bedarf[i] = WatchAdressen({alle[i]}, &abgelehnt, &ziele);
+        bedarf[i].insert(bedarf[i].end(), ziele.begin(), ziele.end());
+        std::sort(bedarf[i].begin(), bedarf[i].end());
+        bedarf[i].erase(std::unique(bedarf[i].begin(), bedarf[i].end()), bedarf[i].end());
+        offen[i] = abgelehnt == 0 && !alle[i].freigeschaltet;
     }
+    std::set<uint32_t> satz;
+    std::vector<bool> dabei(alle.size(), false);
+    for (;;) {
+        size_t bester = alle.size(), wenigste = 0;
+        for (size_t i = 0; i < alle.size(); ++i) {
+            if (!offen[i]) continue;
+            size_t neu = 0;
+            for (uint32_t w : bedarf[i]) neu += !satz.count(w);
+            if (bester == alle.size() || neu < wenigste) { bester = i; wenigste = neu; }
+        }
+        if (bester == alle.size() || satz.size() + wenigste > platz) break;
+        satz.insert(bedarf[bester].begin(), bedarf[bester].end());
+        dabei[bester] = true;
+        offen[bester] = false;
+    }
+    std::vector<RaAchievement> aus;
+    for (size_t i = 0; i < alle.size(); ++i) if (dabei[i]) aus.push_back(alle[i]);
+    return aus;
+}
+
+static void ZeilenBauen(const std::vector<RaAchievement>& gewuenscht, SetupErgebnis* e,
+                        bool sperre, const std::string& praesenz) {
+    // Ein Eintrag gehoert dem Statuswort.
+    constexpr size_t kPlatz = (size_t)kFirmwareMaxEintraege - 1;
+    if (WatchAdressen(gewuenscht, nullptr).size() > kPlatz) {
+        const std::vector<RaAchievement> teil = Auswahl(gewuenscht, kPlatz);
+        int offen = 0;
+        for (const RaAchievement& a : gewuenscht) offen += !a.freigeschaltet;
+        ZeilenBauen(teil, e, sperre, praesenz);
+        e->achievements = (int)gewuenscht.size();
+        e->ausgelassen = offen - (int)teil.size();
+        if (e->ausgelassen > 0) {
+            char t[240];
+            std::snprintf(t, sizeof(t),
+                T("Sehr großes Set: %d von %d offenen Achievements sind aktiv. Geschaffte "
+                  "machen Platz für weitere."), (int)teil.size(), offen);
+            e->hinweis = t;
+        }
+        return;
+    }
+    const std::vector<RaAchievement>& achievements = gewuenscht;
+    // Vorrang haben die Adressen der Achievements, dann die Ziele ihrer Verweise,
+    // dann der Text fuer das Profil. Was nicht mehr passt, faellt von hinten weg.
+    std::vector<uint32_t> ziele;
+    WatchAdressen(achievements, nullptr, &ziele);
+    std::vector<uint32_t> textziele;
+    bool lesbar = false;
+    const std::vector<uint32_t> text = PraesenzAdressen(praesenz, &textziele, &lesbar);
+    auto versuch = [&](bool mit_zielen, bool mit_text, bool mit_textzielen) {
+        SetupErgebnis mit = *e;
+        std::vector<uint32_t> dazu;
+        if (mit_zielen) dazu = ziele;
+        if (mit_text) mit.praesenz_worte = text;
+        if (mit_textzielen) mit.praesenz_worte.insert(mit.praesenz_worte.end(), textziele.begin(), textziele.end());
+        dazu.insert(dazu.end(), mit.praesenz_worte.begin(), mit.praesenz_worte.end());
+        ZeilenBauenMit(achievements, dazu, &mit, sperre);
+        if (!mit.installierbar) return false;
+        mit.praesenz = lesbar && (mit_text || text.empty());
+        *e = std::move(mit);
+        return true;
+    };
+    if (lesbar && !textziele.empty() && versuch(true, true, true)) return;
+    if (lesbar && versuch(true, true, false)) return;
+    if (!ziele.empty() && versuch(true, false, false)) return;
+    if (lesbar && !textziele.empty() && versuch(false, true, true)) return;
+    if (lesbar && versuch(false, true, false)) return;
     ZeilenBauenMit(achievements, {}, e, sperre);
 }
 

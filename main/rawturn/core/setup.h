@@ -40,15 +40,17 @@ std::string HashAusKopf(const uint8_t* roh512);
 // als ganzes 32-Bit-Wort, eine unausgerichtete Adresse waere auf dem SH-2
 // kein falscher Wert, sondern ein Busfehler.
 std::vector<uint32_t> WatchAdressen(const std::vector<RaAchievement>& achievements,
-                                    int* nicht_abbildbar);
+                                    int* nicht_abbildbar,
+                                    std::vector<uint32_t>* ziele = nullptr);
 
-// Dasselbe fuer das Rich-Presence-Skript. Leer, wenn es keines gibt, wenn es
-// unlesbar ist oder wenn es Zeigern folgt: Deren Ziel kann der Hook nicht
-// beobachten.
-std::vector<uint32_t> PraesenzAdressen(const std::string& skript);
+// Dasselbe fuer das Rich-Presence-Skript. lesbar: Es gibt eines, und es laesst
+// sich auswerten; auch ein Text ohne eine einzige Adresse ist ein Text.
+std::vector<uint32_t> PraesenzAdressen(const std::string& skript, std::vector<uint32_t>* ziele = nullptr,
+                                       bool* lesbar = nullptr);
 
 struct SetupErgebnis {
     bool praesenz = false;     // die Adressen des Rich-Presence-Skripts sind dabei
+    std::vector<uint32_t> praesenz_worte;   // ... und zwar diese
     std::string kennung;
     std::string name;          // RA-Klarname, sonst Kopf-Titel
     std::string md5;
@@ -56,6 +58,8 @@ struct SetupErgebnis {
     int achievements = 0;
     int watch = 0;
     int paare = 0;
+    std::vector<uint32_t> beobachtet;   // Saturn-Adressen, ohne das Statuswort
+    int ausgelassen = 0;                // Achievements, deren Adressen nicht mehr passten
     bool installierbar = false;
     std::string status;
     std::string hinweis;

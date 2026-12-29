@@ -58,6 +58,8 @@ public:
     void freigeschaltet(const std::string& titel);
     // Bereit und nichts in Arbeit oder Warteschlange
     bool frei() const;
+    // Gerade wird etwas angezeigt, das Spiel kann stehen
+    bool beschaeftigt() const;
 
 private:
     struct Impl;

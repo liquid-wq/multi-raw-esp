@@ -20,7 +20,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,6 +35,9 @@
 #include "basis/led_rgb.h"
 #include "basis/ossc.h"
 #include "basis/leitung.h"
+#include "auswertung/bildstrom.h"
+#include "auswertung/praesenz.h"
+#include "auswertung/satz_auswertung.h"
 #include "core/mailbox.h"
 #include "core/protocol.h"
 #include "core/ra.h"
@@ -43,8 +45,6 @@
 
 extern "C" {
 #include "rc_consoles.h"
-#include "rc_runtime.h"
-#include "rc_runtime_types.h"
 }
 
 #ifndef CONFIG_RA_HARDCORE
@@ -58,21 +58,6 @@ const char* TAG = "RAW-TURN";
 constexpr uint32_t kBaud = 1000000;   // 1 000 000, 8N1
 
 uint32_t JetztMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
-
-// Physische SH-2-Adresse -> RA-Adresse, aus rcheevos' eigener Tabelle.
-bool NachRaAdresse(uint32_t phys, uint32_t* ra) {
-    const rc_memory_regions_t* mr = rc_console_memory_regions(RC_CONSOLE_SATURN);
-    if (!mr) return false;
-    for (uint32_t i = 0; i < mr->num_regions; ++i) {
-        const rc_memory_region_t& r = mr->region[i];
-        const uint32_t laenge = r.end_address - r.start_address + 1;
-        if (phys >= r.real_address && phys < r.real_address + laenge) {
-            *ra = r.start_address + (phys - r.real_address);
-            return true;
-        }
-    }
-    return false;
-}
 
 enum class NetzArt : uint8_t { SpielLaden, Freischalten, Ende };
 
@@ -186,6 +171,7 @@ private:
             }
 
             SpielUebernehmen();
+            BilderAuswerten();
             HookPruefen();
             LedSetzen();
 
@@ -241,8 +227,8 @@ private:
         kopf_.Zuruecksetzen();
         sammler_.clear();
         sammel_bekannt_ = false;
-        prot_offen_.clear();
-        prot_luecke_ = true;
+        strom_.bruch();
+        prot_pruefer_.Luecke();
         hook_sendet_ = false;
         klartext_zeile_.clear();
         klartext_rest_ = false;
@@ -280,11 +266,12 @@ private:
         gesendete_sperre_ = false;
         status_da_ = false;
         saturn_status_ = 0;
-        prot_offen_.clear();
-        prot_luecke_ = true;
-        prot_bild_bekannt_ = false;
+        strom_.neu();
+        prot_adressen_.reset();
+        prot_pruefer_.Neu();
         prot_zuletzt_ = 0;
-        sperr_bilder_ = 0;
+        prot_je_ = false;
+        seit_laden_.clear();
         kleiner_folge_ = 0;
         praesenz_nachgetragen_ = false;
         TextSetzen("");
@@ -354,6 +341,7 @@ private:
             case core::kTypeStandAntw: {
                 core::StandAntwort a;
                 if (!core::LiesStandAntwort(f, &a)) return;
+                if (a.vorgang == core::kStandLaden && a.ergebnis == core::kStandErgOk) strom_.geladen();
                 if (a.vorgang == core::kStandSpeichern && a.ergebnis == core::kStandErgOk)
                     ESP_LOGI(TAG, "Schnellstand gespeichert.");
                 else if (a.vorgang == core::kStandSpeichern)
@@ -405,6 +393,7 @@ private:
         std::snprintf(a.md5, sizeof(a.md5), "%s", md5_.c_str());
         std::snprintf(a.kennung, sizeof(a.kennung), "%s", kennung_.c_str());
         geladen_fuer_md5_ = md5_;
+        seit_laden_.clear();
         xQueueSend(netz_auftraege_, &a, pdMS_TO_TICKS(100));
     }
 
@@ -418,6 +407,10 @@ private:
         xSemaphoreGive(sperre_);
         if (fuer != md5_) return;          // inzwischen ein anderes Spiel
 
+        // Was seit der Anfrage ausgeloest hat, steht noch nicht im Stand des Servers.
+        for (core::RaAchievement& a : s.achievements)
+            for (uint32_t id : seit_laden_) if (a.id == id) a.freigeschaltet = true;
+        seit_laden_.clear();
         spiel_ = std::move(s);
         spiel_geladen_ = true;
         LaufzeitAufbauen();
@@ -482,6 +475,11 @@ private:
         }
         kleiner_folge_ = 0;
         letzte_ = sammler_;
+        {
+            std::vector<uint32_t> adressen;
+            for (const core::WatchEntry& e : letzte_) adressen.push_back(e.addr);
+            strom_.liste(adressen, core::MailboxBasis() + core::kStatusOffset);
+        }
 
         if (!hook_je_geliefert_) {
             hook_je_geliefert_ = true;
@@ -504,9 +502,15 @@ private:
         }
 
         // Ohne Aenderungsprotokoll wird je neuem Bericht ausgewertet.
-        if (!ProtAktiv() && (!zaehler_bekannt_ || sammel_zaehler_ != letzter_zaehler_)) {
-            for (const core::WatchEntry& e : letzte_) SchattenSetzen(e.addr, e.value);
-            BildAuswerten();
+        if (!prot_je_ && spiel_geladen_ && (!zaehler_bekannt_ || sammel_zaehler_ != letzter_zaehler_)) {
+            saturn::AdressBild b;
+            std::vector<uint32_t> adressen;
+            for (const core::WatchEntry& e : letzte_) {
+                adressen.push_back(e.addr);
+                b.werte.push_back({e.addr, e.value});
+            }
+            b.adressen = std::make_shared<const std::vector<uint32_t>>(std::move(adressen));
+            BildAuswerten(b);
         }
         letzter_zaehler_ = sammel_zaehler_;
         zaehler_bekannt_ = true;
@@ -518,111 +522,87 @@ private:
 
     void ProtSaetze(bool luecke, const std::vector<core::ProtSatz>& saetze) {
         if (luecke) {
-            ++mess_luecken_;
-            prot_luecke_ = true;
-            prot_offen_.clear();
+            strom_.bruch();
+            prot_pruefer_.Luecke();
         }
         for (const core::ProtSatz& s : saetze) {
             if (s.eintrag != core::kProtBildEnde) {
-                prot_offen_.push_back({s.eintrag, s.wert});
-                if (prot_offen_.size() > (size_t)core::kFirmwareMaxEintraege * 2) {
-                    prot_offen_.clear();
-                    prot_luecke_ = true;
-                }
+                if (!prot_pruefer_.Satz(s)) strom_.satz(s.eintrag, s.wert);
                 continue;
             }
-            const uint32_t bild = s.wert;
-            // Bild 1 ist ein Neustart des Spiels und bringt ohnehin alle Werte.
-            if (bild != 1 && prot_bild_bekannt_ && bild != prot_letztes_bild_ + 1)
-                prot_luecke_ = true;
-            prot_letztes_bild_ = bild;
-            prot_bild_bekannt_ = true;
             prot_zuletzt_ = JetztMs() | 1u;
-
-            // Umgesetzt auf Adressen wird mit der Adressliste aus dem letzten
-            // WATCH_REPORT: Eintrag i ist dort der i-te.
-            if (letzte_.empty()) {
-                prot_luecke_ = true;
-                prot_offen_.clear();
+            prot_je_ = true;
+            // Ein falscher Wert darf nie ausgewertet werden: Bild wegwerfen, es
+            // zaehlt als fehlend.
+            if (!prot_pruefer_.Ende(s.wert)) {
+                ESP_LOGW(TAG, "Bild %lu: Pruefsumme der Konsole passt nicht, verworfen (bisher %ld).",
+                         (unsigned long)s.wert, prot_pruefer_.falsch);
+                strom_.bruch();
                 continue;
             }
-            for (const auto& e : prot_offen_)
-                if (e.first < letzte_.size()) SchattenSetzen(letzte_[e.first].addr, e.second);
-            prot_offen_.clear();
-
-            // Nach einer Luecke erst auswerten, wenn die Saturn alle Eintraege
-            // einmal aufgefrischt hat (8 je Bild), dann die Laufzeit neu
-            // beginnen. Sonst taeuschten Werte vor und nach der Luecke einen
-            // Wechsel vor, den es so nie gab.
-            if (prot_luecke_) sperr_bilder_ = (int)(letzte_.size() + 1) / 8 + 2;
-            prot_luecke_ = false;
-            if (sperr_bilder_ > 0) {
-                if (--sperr_bilder_ == 0 && laufzeit_) rc_runtime_reset(laufzeit_);
-                continue;
+            strom_.ende(s.wert);
+            if (s.wert == 1) {
+                // Spielstart: Ein angefangener Bericht gehoert noch zum vorigen
+                // Lauf, der naechste gilt auch, wenn er kleiner ist.
+                sammler_.clear();
+                sammel_bekannt_ = false;
+                kleiner_folge_ = 2;
             }
-            BildAuswerten();
         }
     }
 
     // --- Auswertung --------------------------------------------------------
 
-    void SchattenSetzen(uint32_t saturn_adresse, uint32_t wert) {
-        uint32_t ra = 0;
-        if (!NachRaAdresse(saturn_adresse, &ra)) return;
-        // RetroAchievements sieht den Saturn-Speicher mit vertauschten Bytes in
-        // jedem 16-Bit-Wort. Saturn-Wort b0 b1 b2 b3
-        // (b0 hoechstwertig) -> RA-Bytes b1 b0 b3 b2.
-        const uint8_t b0 = (uint8_t)(wert >> 24), b1 = (uint8_t)(wert >> 16);
-        const uint8_t b2 = (uint8_t)(wert >> 8),  b3 = (uint8_t)wert;
-        schatten_[ra + 0] = b1;
-        schatten_[ra + 1] = b0;
-        schatten_[ra + 2] = b3;
-        schatten_[ra + 3] = b2;
-    }
-
-    static uint32_t Lesen(uint32_t adresse, uint32_t bytes, void* ud) {
-        RawTurn* self = static_cast<RawTurn*>(ud);
-        uint32_t wert = 0;
-        for (uint32_t i = 0; i < bytes && i < 4; ++i) {
-            const auto it = self->schatten_.find(adresse + i);
-            const uint8_t b = (it == self->schatten_.end()) ? 0 : it->second;
-            wert |= (uint32_t)b << (8 * i);
+    // Ist das Spiel noch nicht geladen, warten die Bilder und werden danach
+    // nachgeholt. Dazwischen immer wieder die Leitung lesen.
+    void BilderAuswerten() {
+        if (!spiel_geladen_ || !bereit_) return;
+        const uint32_t t0 = JetztMs();
+        saturn::Bildstrom::Bild b;
+        while (JetztMs() - t0 < 60 && strom_.naechstes(&b)) {
+            if (!prot_adressen_ || *prot_adressen_ != strom_.adressen())
+                prot_adressen_ = std::make_shared<const std::vector<uint32_t>>(strom_.adressen());
+            if (b.fehlt && !b.neustart) {
+                ++mess_luecken_;
+                mess_fehlend_ += b.fehlt;
+            }
+            saturn::AdressBild a;
+            a.adressen = prot_adressen_;
+            a.neustart = b.neustart;
+            a.ab_start = b.ab_start;
+            a.fehlt = b.fehlt;
+            a.werte.reserve(b.werte.size());
+            for (const auto& w : b.werte) a.werte.push_back({(*prot_adressen_)[w.first], w.second});
+            BildAuswerten(a);
         }
-        return wert;
+        // Beim Nachholen liegen immer Daten bereit; der Leerlauf-Aufgabe dieses
+        // Kerns trotzdem kurz Zeit lassen, sonst meldet sich die Ueberwachung.
+        if (JetztMs() - t0 >= 60) vTaskDelay(1);
     }
 
-    // rc_runtime reicht dem Ereignis-Rueckruf keine Benutzerdaten durch.
-    static RawTurn* s_aktiv;
-    static void Ereignis(const rc_runtime_event_t* e) {
-        if (!s_aktiv || !e) return;
-        if (e->type == RC_RUNTIME_EVENT_ACHIEVEMENT_TRIGGERED)
-            s_aktiv->ausgeloest_.push_back(e->id);
-    }
-
-    void BildAuswerten() {
-        if (!laufzeit_ || !spiel_geladen_) return;
-        s_aktiv = this;
+    void BildAuswerten(const saturn::AdressBild& b) {
+        if (!bereit_ || !spiel_geladen_) return;
         const int64_t t0 = esp_timer_get_time();
-        rc_runtime_do_frame(laufzeit_, &RawTurn::Ereignis, &RawTurn::Lesen, this, nullptr);
+        auswertung_.uebernehmen(b);
+        const std::vector<uint32_t> ids = auswertung_.bild();
+        praesenz_.bild(auswertung_);
+
         const uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
-        s_aktiv = nullptr;
         ++mess_bilder_;
         mess_summe_us_ += us;
         if (us > mess_max_us_) mess_max_us_ = us;
         PraesenzPflegen();
-        if (ausgeloest_.empty()) return;
-        std::vector<uint32_t> ids;
-        ids.swap(ausgeloest_);
         for (uint32_t id : ids) {
-            rc_runtime_deactivate_achievement(laufzeit_, id);
+            seit_laden_.push_back(id);
             Freischalten(id);
         }
     }
 
-    // Fehlen dem Satz auf der Karte Adressen des Rich-Presence-Skripts?
-    bool PraesenzFehlt() const {
-        if (praesenz_worte_.empty() || letzte_.empty()) return false;
-        for (uint32_t w : praesenz_worte_) {
+    // Beobachtet der Satz auf der Karte alles, was dieses Spiel heute braucht?
+    // Er kann aelter sein als das Achievement-Set.
+    bool SatzVeraltet() const {
+        if (satz_worte_.empty() || letzte_.empty()) return false;
+        for (uint32_t w : satz_worte_) {
             bool da = false;
             for (const core::WatchEntry& e : letzte_) da = da || e.addr == w;
             if (!da) return true;
@@ -633,16 +613,19 @@ private:
     // Text fuer das RA-Profil, hoechstens einmal je Sekunde. Erst wenn jede
     // Adresse einen Wert hat; mit Nullen gerechnet stimmte er nicht.
     void PraesenzPflegen() {
-        if (praesenz_worte_.empty() || JetztMs() - praesenz_zeit_ < 1000) return;
+        if (!praesenz_.geladen() || JetztMs() - praesenz_zeit_ < 1000) return;
         praesenz_zeit_ = JetztMs();
         for (uint32_t w : praesenz_worte_) {
             uint32_t ra = 0;
-            if (!NachRaAdresse(w, &ra) || !schatten_.count(ra)) return;
+            if (!saturn::NachRa(w, &ra) || !auswertung_.beobachtetWort(ra)) return;
         }
-        static char t[256];
-        t[0] = 0;
-        rc_runtime_get_richpresence(laufzeit_, t, sizeof(t), &RawTurn::Lesen, this, nullptr);
+        std::string t;
+        if (!praesenz_.text(auswertung_, &t) && !praesenz_gemeldet_) {
+            praesenz_gemeldet_ = true;
+            ESP_LOGW(TAG, "Rich Presence: Der Text haengt gerade an Stellen, die nicht beobachtet werden.");
+        }
         TextSetzen(t);
+
     }
 
     void TextSetzen(const std::string& t) {
@@ -668,11 +651,11 @@ private:
                  (unsigned long)leitung_.Verloren());
         if (mess_bilder_ > 0)
             ESP_LOGI(TAG, "Auswertung: %lu Bilder, Rechnen %lu us im Mittel, %lu us hoechstens, "
-                          "%lu Luecken, %lu Pruefsummenfehler.",
+                          "%lu Luecken (%lu Bilder), %lu Pruefsummenfehler.",
                      (unsigned long)mess_bilder_, (unsigned long)(mess_summe_us_ / mess_bilder_),
-                     (unsigned long)mess_max_us_, (unsigned long)mess_luecken_,
+                     (unsigned long)mess_max_us_, (unsigned long)mess_luecken_, (unsigned long)mess_fehlend_,
                      (unsigned long)parser_.frames_crc_fehler);
-        mess_bilder_ = mess_max_us_ = mess_luecken_ = 0;
+        mess_bilder_ = mess_max_us_ = mess_luecken_ = mess_fehlend_ = 0;
         mess_summe_us_ = 0;
     }
 
@@ -696,40 +679,49 @@ private:
     }
 
     void LaufzeitAbbauen() {
-        if (!laufzeit_) return;
-        rc_runtime_destroy(laufzeit_);
-        delete laufzeit_;
-        laufzeit_ = nullptr;
-        schatten_.clear();
-        ausgeloest_.clear();
+        auswertung_.vergessen();
+        PraesenzAbbauen();
+    }
+
+    void PraesenzAbbauen() {
         praesenz_worte_.clear();
+        praesenz_.vergessen();
+        praesenz_gemeldet_ = false;
+        bereit_ = false;
     }
 
     void LaufzeitAufbauen() {
-        LaufzeitAbbauen();
-        laufzeit_ = new rc_runtime_t();
-        rc_runtime_init(laufzeit_);
-        int aktiv = 0, abgelehnt = 0, frei = 0;
+        PraesenzAbbauen();
+        int frei = 0;
+        saturn::SatzAuswertung::Definitionen soll;
         for (const core::RaAchievement& a : spiel_.achievements) {
             if (a.freigeschaltet) { ++frei; continue; }
-            if (a.definition.empty()) { ++abgelehnt; continue; }
-            if (rc_runtime_activate_achievement(laufzeit_, a.id, a.definition.c_str(),
-                                                nullptr, 0) == RC_OK)
-                ++aktiv;
-            else
-                ++abgelehnt;
+            soll.push_back({a.id, a.definition});
         }
-        praesenz_worte_ = core::PraesenzAdressen(spiel_.praesenz);
-        if (!praesenz_worte_.empty() &&
-            rc_runtime_activate_richpresence(laufzeit_, spiel_.praesenz.c_str(), nullptr, 0) != RC_OK)
-            praesenz_worte_.clear();
+        const int abgelehnt = auswertung_.angleichen(soll);
+        const int aktiv = (int)auswertung_.anzahl();
+        bereit_ = true;
+        const core::SetupErgebnis satz = core::HookFuerSpiel(
+            kennung_, spiel_.titel, spiel_.hash, spiel_.id, spiel_.achievements, CONFIG_RA_HARDCORE,
+            spiel_.praesenz);
+        satz_worte_ = satz.beobachtet;
+        if (satz.ausgelassen > 0) ESP_LOGW(TAG, "%s", satz.hinweis.c_str());
         // Passen die Adressen nicht mehr in den Satz, gibt es keinen Text.
-        if (!praesenz_worte_.empty() &&
-            !core::HookFuerSpiel(kennung_, spiel_.titel, spiel_.hash, spiel_.id, spiel_.achievements,
-                                 CONFIG_RA_HARDCORE, spiel_.praesenz).praesenz)
-            praesenz_worte_.clear();
-        ESP_LOGI(TAG, "Rich Presence: %d Adressen%s.", (int)praesenz_worte_.size(),
-                 praesenz_worte_.empty() ? ", kein Text" : "");
+        std::string grund;
+        if (praesenz_.laden(spiel_.praesenz, &grund) && !satz.praesenz) {
+            praesenz_.vergessen();
+            grund = "die Adressen passen nicht mehr in den Satz";
+        }
+        if (praesenz_.geladen()) {
+            praesenz_worte_ = satz.praesenz_worte;
+            saturn::Speicherstellen s;
+            saturn::PraesenzStellen(spiel_.praesenz, &s);
+            ESP_LOGI(TAG, "Rich Presence: %d Adressen%s.", (int)praesenz_worte_.size(),
+                     s.offen ? ", dazu Verweise mit wechselndem Ziel" : "");
+        } else {
+            ESP_LOGW(TAG, "Rich Presence: kein Text, %s (Skript %d Bytes).", grund.c_str(),
+                     (int)spiel_.praesenz.size());
+        }
         ESP_LOGI(TAG, "%s: %d Achievements, %d schon freigeschaltet, %d werden beobachtet.",
                  spiel_.titel.c_str(), (int)spiel_.achievements.size(), frei, aktiv);
         if (abgelehnt > 0)
@@ -769,7 +761,7 @@ private:
         // Satz aus einer aelteren Fassung ohne die Rich-Presence-Adressen:
         // einmal je Spiel ergaenzen.
         const bool text_fehlt = !hook_fehlt && !sperre_falsch && !praesenz_nachgetragen_ &&
-                                PraesenzFehlt();
+                                SatzVeraltet();
         if (!hook_fehlt && !sperre_falsch && !text_fehlt) { hook_wartet_seit_ = 0; return; }
         if (hook_fehlt && hook_angenommen_) return;     // wartet auf den Neustart
         if (sperre_falsch && hook_angenommen_ && gesendete_sperre_ == sperre_soll) return;
@@ -810,7 +802,7 @@ private:
     void LedSetzen() {
         led::Zustand z = led::Zustand::WartetAufSpiel;
         if (hook_angenommen_ && !hook_je_geliefert_) z = led::Zustand::Neustart;
-        else if (laufzeit_ && spiel_geladen_ && (ProtAktiv() || hook_je_geliefert_))
+        else if (bereit_ && spiel_geladen_ && (ProtAktiv() || hook_je_geliefert_))
             z = led::Zustand::Bereit;
         if (z == led::Zustand::Bereit && offene_anzahl_ > 0) z = led::Zustand::Nacharbeit;
         if (z != led_zuletzt_) {
@@ -860,6 +852,8 @@ private:
                     }
                     if (r == 1) {
                         ping_spiel = s.id;
+                        // Erstes Lebenszeichen 30 s nach dem Laden, danach alle 2 Minuten.
+                        ping_zuletzt = JetztMs() - 90000;
                         ping_hash = s.hash;
                         xSemaphoreTake(sperre_, portMAX_DELAY);
                         spiel_netz_ = std::move(s);
@@ -987,14 +981,17 @@ private:
 
     core::RaSpiel spiel_;
     bool spiel_geladen_ = false;
-    rc_runtime_t* laufzeit_ = nullptr;
-    std::map<uint32_t, uint8_t> schatten_;     // RA-Adresse -> Byte
-    std::vector<uint32_t> ausgeloest_;
+    bool bereit_ = false;                      // Auswertung fuer spiel_ aufgebaut
+    saturn::Praesenz praesenz_;
+    bool praesenz_gemeldet_ = false;
+    saturn::SatzAuswertung auswertung_;
+    std::vector<uint32_t> seit_laden_;         // ausgeloest seit der letzten Anfrage
+    std::vector<uint32_t> satz_worte_;         // was der Satz auf der Karte beobachten soll
     std::vector<uint32_t> praesenz_worte_;
     uint32_t praesenz_zeit_ = 0;
     bool praesenz_nachgetragen_ = false;
     std::string ping_text_;                    // unter sperre_
-    uint32_t mess_zeit_ = 0, mess_bilder_ = 0, mess_max_us_ = 0, mess_luecken_ = 0;
+    uint32_t mess_zeit_ = 0, mess_bilder_ = 0, mess_max_us_ = 0, mess_luecken_ = 0, mess_fehlend_ = 0;
     uint64_t mess_summe_us_ = 0;
 
     std::vector<core::WatchEntry> sammler_;
@@ -1017,18 +1014,15 @@ private:
     bool status_da_ = false;
     uint32_t saturn_status_ = 0;
 
-    std::vector<std::pair<uint16_t, uint32_t>> prot_offen_;   // Eintrag, Wert
-    bool prot_luecke_ = true;
-    bool prot_bild_bekannt_ = false;
-    uint32_t prot_letztes_bild_ = 0;
+    saturn::Bildstrom strom_;
+    std::shared_ptr<const std::vector<uint32_t>> prot_adressen_;
+    core::ProtPruefer prot_pruefer_;
+    bool prot_je_ = false;      // dieses Spiel hat schon ganze Bilder geliefert
     uint32_t prot_zuletzt_ = 0;
     uint32_t prot_dauer_us_ = 0, prot_max_us_ = 0;
-    int sperr_bilder_ = 0;
 
     led::Zustand led_zuletzt_ = led::Zustand::Start;
 };
-
-RawTurn* RawTurn::s_aktiv = nullptr;
 
 }  // namespace
 
